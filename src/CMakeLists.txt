@@ -335,7 +335,3 @@ else ()
 
 endif ()
 
-# PW Remastered PNG overrides
-find_package(ZLIB REQUIRED)
-find_package(PNG REQUIRED)
-target_link_libraries(openblack_lib PRIVATE PNG::PNG)

@@ -1,6 +1,5 @@
 // PW Remastered extension for OpenBlack. GPL-3.0-or-later.
 #pragma once
-#include <png.h>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -19,21 +18,7 @@ inline std::filesystem::path Root() {
     const char* p=std::getenv("PW_TEXTURE_ROOT");
     return p && *p ? std::filesystem::path(p) : std::filesystem::path{};
 }
-inline bool ReadPNG(const std::filesystem::path& path, Image& out, std::string& error, unsigned maxSize=2048) {
-    out={}; error.clear();
-    std::error_code ec;
-    if (!std::filesystem::exists(path,ec)) { if(ec) error=ec.message(); return false; }
-    auto bytes=std::filesystem::file_size(path,ec);
-    if(ec || bytes>64u*1024u*1024u) { error="Unreadable or oversized PNG"; return false; }
-    png_image im{}; im.version=PNG_IMAGE_VERSION;
-    if(!png_image_begin_read_from_file(&im,path.string().c_str())) { error=im.message; png_image_free(&im); return false; }
-    if(!im.width || !im.height || im.width>maxSize || im.height>maxSize) { error="Dimensions exceed limit"; png_image_free(&im); return false; }
-    im.format=PNG_FORMAT_RGBA;
-    Image candidate; candidate.width=im.width; candidate.height=im.height;
-    candidate.rgba.resize(PNG_IMAGE_SIZE(im));
-    if(!png_image_finish_read(&im,nullptr,candidate.rgba.data(),0,nullptr)) { error=im.message; png_image_free(&im); return false; }
-    png_image_free(&im); out=std::move(candidate); return true;
-}
+bool ReadPNG(const std::filesystem::path& path, Image& out, std::string& error, unsigned maxSize=2048);
 inline uint8_t Expand5(uint16_t v) { return static_cast<uint8_t>((v<<3)|(v>>2)); }
 // LND on-disk bitfields: B 4:0, G 9:5, R 14:10, unused high bit.
 inline void DecodeBGR5A1(uint16_t v, uint8_t* out) {

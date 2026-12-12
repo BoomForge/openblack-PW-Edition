@@ -33,7 +33,6 @@
         "drlibs",
         "bullet3",
         "minizip",
-        "gtest",
-        "libpng"
+        "gtest"
     ]
 }
