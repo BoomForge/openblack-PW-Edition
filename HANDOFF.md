@@ -7,3 +7,6 @@ Next: enable fork Actions if disabled; inspect Linux CI run, fix failures, downl
 - Run 48950333108: GCC 15 OpenAL Soft standard module failure. Ubuntu 24.04/GCC 14 change resolved this blocker.
 - Run 48956290392 (head ffe2c3f): dependency install succeeded, CMake generation failed because PNG::png_static could not resolve ZLIB::ZLIB despite the explicit find_package fix.
 - Next attempt: replace libpng with existing stb_image dependency. PNG-only decoder, bounded file/dimensions, RGBA output, preserve original fallback. No engine compilation or gameplay test yet. Check new branch-head Linux workflow, then test/package. No original game files added. Draft PR #1 stays unmerged.
+
+## Verified Linux build — 12 Dec 2026
+Run 48957398649, source 47f3e8398baa0dfb88559aa28f75ad9c989bb49c: compile, 9/9 CTest tests, runtime --help, ldd check and artifact upload passed. Artifact BW-PW-linux-x86_64, ID 16610500764, 4922104 bytes, expires 2027-03-12. https://github.com/BoomForge/openblack-PW-Edition/actions/runs/48957398649/artifacts/16610500764 . Separate formatting, packaging, cross-compile and VCPKG workflows failed. Owner acceptance still required: unpack ZIP and tar.gz, run bash play.sh with original game directory, verify Land1, mesh and terrain replacement and deletion rollback. No PW4 or merge until acceptance. Pause build follow-up pending owner test.
