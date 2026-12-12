@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+root="$PWD"
+if [[ $# -gt 0 && "$1" != -* ]]; then
+    game="$(realpath -- "$1")"; shift
+else
+    game="$(cat "$root/game-path.txt" 2>/dev/null || true)"
+fi
+if [[ -z "$game" || ! -d "$game/Data" || ! -d "$game/Scripts" || ! -d "$game/Audio" ]]; then
+    echo 'Supply your installed original game directory: bash play.sh "/path/to/Black & White"' >&2; exit 2
+fi
+engine="$root/runtime/bin/openblack"
+[[ -x "$engine" ]] || { echo 'Missing runtime/bin/openblack' >&2; exit 2; }
+printf '%s\n' "$game" > "$root/game-path.txt"
+mkdir -p "$root/logs" "$root/texture-overrides/meshes" "$root/texture-overrides/terrain"
+export PW_TEXTURE_ROOT="$root/texture-overrides"
+cd -- "$root/runtime/bin"
+exec "$engine" -g "$game" "$@" > "$root/logs/latest.log" 2>&1
