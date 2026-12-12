@@ -11,6 +11,7 @@
 #define STB_IMAGE_WRITE_IMPLEMENTATION
 
 #include "LandIsland.h"
+#include "Resources/PWTextureOverrides.h"
 
 #include <cstring>
 
@@ -133,7 +134,52 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
 	                                          glm::u16vec2(lnd::LNDMaterial::k_Width, lnd::LNDMaterial::k_Height),
 	                                          materialCount, TextureFormat::BGR5A1, Wrapping::ClampEdge, Filter::Linear);
 
-	const auto bumpMapResolution = glm::u16vec2(lnd::LNDBumpMap::k_Width, lnd::LNDBumpMap::k_Height);
+    // PW terrain overrides: common resolution, correct LND color unpacking, bounded array memory.
+    const auto pwRoot = pw::Root();
+    constexpr size_t pwBudget = 192u*1024u*1024u;
+    unsigned pwSize = 256;
+    if (materialCount > 0 && size_t(materialCount)*256*256*4 <= pwBudget)
+    {
+        std::vector<pw::Image> replacements(materialCount);
+        size_t accepted = 0;
+        for (unsigned i=0; i<materialCount; ++i)
+        {
+            const auto pngPath = pwRoot / "terrain" / path.stem() / (pw::HexId(i) + ".png");
+            std::string error;
+            if (!pwRoot.empty() && pw::ReadPNG(pngPath, replacements[i], error, 1024))
+            {
+                const auto w = replacements[i].width;
+                if (w == replacements[i].height && (w==256 || w==512 || w==1024) && size_t(materialCount)*w*w*4 <= pwBudget)
+                { ++accepted; if (w>pwSize) pwSize=w; }
+                else { replacements[i] = {}; error = "Terrain PNG must be 256, 512 or 1024 square and fit array budget"; }
+            }
+            if (!error.empty()) SPDLOG_LOGGER_WARN(spdlog::get("game"), "PW ignored {}: {}", pngPath.string(), error);
+        }
+        {
+            std::vector<uint8_t> pixels;
+            const size_t pwLayerBytes = size_t(pwSize)*pwSize*4;
+            pixels.reserve(size_t(materialCount)*pwLayerBytes);
+            constexpr auto ow = lnd::LNDMaterial::k_Width;
+            constexpr auto oh = lnd::LNDMaterial::k_Height;
+            for (unsigned i=0; i<materialCount; ++i)
+            {
+                auto& image = replacements[i];
+                if (image.rgba.empty()) image = pw::ExpandTerrain(rgba5TextureData.data()+size_t(i)*ow*oh, ow, oh, pwSize);
+                if (image.width != pwSize) image = pw::ResizeRGBA(image, pwSize);
+                pixels.insert(pixels.end(), image.rgba.begin(), image.rgba.end());
+                image = {};
+            }
+            auto hd = renderer.CreateTexture2d("PW Landscape Materials", pixels, glm::u16vec2(pwSize,pwSize),
+                materialCount, TextureFormat::RGBA8, Wrapping::ClampEdge, Filter::Linear);
+            if (hd)
+            {
+                _materialArray = std::move(hd);
+                SPDLOG_LOGGER_INFO(spdlog::get("game"), "PW loaded {} terrain overrides for {} at {}px", accepted, path.stem().string(), pwSize);
+            }
+            else SPDLOG_LOGGER_WARN(spdlog::get("game"), "PW landscape GPU upload failed; using original materials");
+        }
+    }
+    const auto bumpMapResolution = glm::u16vec2(lnd::LNDBumpMap::k_Width, lnd::LNDBumpMap::k_Height);
 
 	// read noise map into Texture2D
 	_noiseMap = lnd.GetExtra().noise.texels;
