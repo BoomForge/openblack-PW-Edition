@@ -10,7 +10,10 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: ubuntu-26.04
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc-14
+      CXX: g++-14
     steps:
       - uses: actions/checkout@v4
         with:
@@ -18,7 +21,12 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y autoconf autoconf-archive automake libtool libgl1-mesa-dev libglu1-mesa-dev libltdl-dev libxext-dev libwayland-dev libwayland-egl-backend-dev mesa-vulkan-drivers
+          sudo apt-get install -y gcc-14 g++-14 ninja-build autoconf autoconf-archive automake libtool libgl1-mesa-dev libglu1-mesa-dev libltdl-dev libxext-dev libwayland-dev libwayland-egl-backend-dev mesa-vulkan-drivers
+      - name: Verify toolchain
+        run: |
+          "$CC" --version
+          "$CXX" --version
+          ninja --version
       - uses: lukka/get-cmake@latest
       - uses: lukka/run-vcpkg@v11
         with:
