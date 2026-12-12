@@ -1,0 +1,55 @@
+name: PW Linux build
+on:
+  push:
+    branches: ['ci-tests/pw1-3']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pw-linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf autoconf-archive automake libtool libgl1-mesa-dev libglu1-mesa-dev libltdl-dev libxext-dev libwayland-dev libwayland-egl-backend-dev mesa-vulkan-drivers
+      - uses: lukka/get-cmake@latest
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgJsonGlob: vcpkg.json
+      - name: Configure and compile
+        run: |
+          cmake --preset ninja-multi-vcpkg
+          cmake --build --preset ninja-multi-vcpkg-release --parallel 2
+      - name: Test
+        env:
+          SDL_VIDEO_DRIVER: offscreen
+        run: ctest --test-dir cmake-build-presets/ninja-multi-vcpkg -C Release --output-on-failure
+      - name: Stage runtime
+        run: |
+          mkdir -p dist/BW-PW
+          cmake --install cmake-build-presets/ninja-multi-vcpkg --config Release --prefix "$PWD/dist/BW-PW/runtime"
+          cp pw-linux/play.sh pw-linux/README.md HANDOFF.md dist/BW-PW/
+          chmod +x dist/BW-PW/play.sh
+          mkdir -p dist/BW-PW/texture-overrides/{meshes,terrain}
+          dist/BW-PW/runtime/bin/openblack --help
+          ldd dist/BW-PW/runtime/bin/openblack | tee dist/BW-PW/runtime-dependencies.txt
+          if grep -q 'not found' dist/BW-PW/runtime-dependencies.txt; then exit 1; fi
+          tar -C dist -czf dist/BW-PW-linux-x86_64.tar.gz BW-PW
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BW-PW-linux-x86_64
+          path: dist/BW-PW-linux-x86_64.tar.gz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: PW-build-logs
+          path: vcpkg/buildtrees/*/*.log
+          if-no-files-found: ignore
