@@ -334,3 +334,7 @@ else ()
   endif ()
 
 endif ()
+
+# PW Remastered PNG overrides
+find_package(PNG REQUIRED)
+target_link_libraries(openblack_lib PRIVATE PNG::PNG)
