@@ -1,0 +1,4 @@
+# PW Remastered development handoff
+2026-12-12. Fork: BoomForge/openblack-PW-Edition. Base upstream 744c0febf53b128bebc82ba3782dac7be08ee3e6. Development branch ci-tests/pw1-3.
+PW1: native Linux build pending cloud CI. PW2 and PW3: v0.2 source hooks ported from starter kit; previously independent decoder and simulated loader tests passed, actual engine compile/render pending. External PNGs via PW_TEXTURE_ROOT; mesh hexadecimal IDs, terrain LND basename and hexadecimal layer index; no archive modification. Original game assets stay private in Drive.
+Next: enable fork Actions if disabled; inspect Linux CI run, fix failures, download runtime artifact, launch against original installed/patched game data and verify texture replacement and deletion rollback. Record actual build/test outcomes before promoting master. PW4 scattered grass follows functional baseline. Do not conflate compile success with gameplay parity.
