@@ -15,5 +15,6 @@ engine="$root/runtime/bin/openblack"
 printf '%s\n' "$game" > "$root/game-path.txt"
 mkdir -p "$root/logs" "$root/texture-overrides/meshes" "$root/texture-overrides/terrain"
 export PW_TEXTURE_ROOT="$root/texture-overrides"
+export PW_CAMERA_CONTROLS="${PW_CAMERA_CONTROLS:-1}"
 cd -- "$root/runtime/bin"
 exec "$engine" -g "$game" "$@" > "$root/logs/latest.log" 2>&1

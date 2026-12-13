@@ -5,3 +5,7 @@ Edit `texture-overrides/meshes/0045.png` for mesh texture hexadecimal ID 0045; p
 Restart to load overrides. Delete or rename the PNG to revert. Original archives are read-only; invalid replacements and failed GPU uploads fall back. Check logs/latest.log for PW messages.
 The terrain array uses a shared layer resolution and a 192 MiB upload limit. Creature embedded textures, bump maps, mipmaps, live reload and grass are not yet implemented.
 Acceptance: start Land1 using legally obtained game data; verify baseline rendering, replace one recognizable mesh and terrain layer, restart and compare; remove both and verify restoration. No claim of full original campaign parity.
+
+## PW camera controls and desktop installation
+W/A/S/D or arrows move on the ground plane, Q pitches up, E pitches down, middle-mouse drag turns the camera in place, wheel zooms. F10 shows villager details; Ctrl+S retains its original binding. Set PW_CAMERA_CONTROLS=0 before launching for the legacy camera. The existing debug menus are the development workbench, not a separate full-featured editor.
+Run `bash install-desktop.sh` after setting the game path through play.sh, or pass the unpacked runtime directory and original game directory explicitly. This installs a user-local application named Black & White - PW Editor and keeps existing texture overrides on upgrades. Relaunch from the applications menu. No root privileges required.

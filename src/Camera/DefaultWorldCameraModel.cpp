@@ -9,6 +9,8 @@
 
 #include "DefaultWorldCameraModel.h"
 
+#include <cstdlib>
+
 #include <numeric>
 #include <ranges>
 
@@ -46,6 +48,12 @@ constexpr std::array<T, S> MakeFlyingScoreAngles()
 // TODO(#708): Add to global configurations
 constexpr auto k_WheelZoomFactor = 20.0f;
 constexpr auto k_InteractionSpeedMultiplier = 400.0f;
+
+bool PWModernCamera()
+{
+	const auto* value = std::getenv("PW_CAMERA_CONTROLS");
+	return value != nullptr && value[0] == '1' && value[1] == '\0';
+}
 // Vanilla black and white uses a pretty bad PI/2 approximation
 constexpr auto k_CameraModelHalfPi = 1.53938043f;
 constexpr auto k_RotateOnSpeedMultiplier = glm::vec2(1.9f, -1.7f);
@@ -139,7 +147,7 @@ void DefaultWorldCameraModel::TiltZoom(glm::vec3& eulerAngles, float scalingFact
 	{
 		// Compute a keyboard input offset based on the current pitch and yaw.
 		const auto clampedTan = glm::clamp(glm::tan(eulerAngles.y), 0.2f, 2.0f);
-		const auto localMovement = _keyBoardMoveDelta * glm::vec2(1.0f / clampedTan, -1.0f) * scalingFactor * 0.001f;
+		const auto localMovement = _keyBoardMoveDelta * glm::vec2(PWModernCamera() ? 1.0f : 1.0f / clampedTan, -1.0f) * scalingFactor * 0.001f;
 		const auto planarMovement = glm::vec2(glm::cos(-eulerAngles.x), glm::sin(-eulerAngles.x));
 		const auto offset = glm::vec3(localMovement.y * planarMovement.x - localMovement.x * planarMovement.y, 0.0,
 		                              glm::dot(localMovement, planarMovement));
@@ -322,7 +330,7 @@ void DefaultWorldCameraModel::UpdateMode(const Camera& camera, glm::vec3 eulerAn
 		break;
 	}
 
-	if (_mode != Mode::ArcBall && _rotateAroundDelta.x != 0.0f)
+	if (!PWModernCamera() && _mode != Mode::ArcBall && _rotateAroundDelta.x != 0.0f)
 	{
 		const auto diff = _targetFocus - _targetOrigin;
 		_targetOrigin = _currentOrigin;
@@ -342,6 +350,16 @@ void DefaultWorldCameraModel::UpdateModeCartesian()
 
 void DefaultWorldCameraModel::UpdateModePolar(glm::vec3 eulerAngles, bool recalculatePoint)
 {
+	if (PWModernCamera())
+	{
+		// Turn in place instead of orbiting an arbitrary terrain hit.
+		const auto backward = glm::euclidean(glm::yx(eulerAngles));
+		_targetOrigin += _rotateAroundDelta.z * 0.09f * backward;
+		_targetFocus = _targetOrigin - glm::max(_originFocusDistanceAtInteractionStart, 0.1f) * backward;
+		_focusAtClick = _targetFocus;
+		return;
+	}
+
 	// Pitch should already be clamped in TiltZoom
 
 	// Put average distance point on half-line from camera
@@ -584,6 +602,10 @@ DefaultWorldCameraModel::ComputeUpdateReturnInfo(bool originHasBeenAdjusted, std
 {
 	if (!_flightPath.has_value())
 	{
+		if (PWModernCamera())
+		{
+			return {{GetTargetOrigin(), GetTargetFocus(), originHasBeenAdjusted ? 160'000us : 80'000us}};
+		}
 		static constinit auto kTimeThreshold = 1'500'000us;
 		auto duration = 300'000us;
 		if (originHasBeenAdjusted)
@@ -705,7 +727,7 @@ void DefaultWorldCameraModel::HandleActions(std::chrono::microseconds dt)
 	}
 	else if (actionSystem.Get(input::BindableActionMap::ROTATE_AROUND_MOUSE_ON))
 	{
-		_mode = Mode::ArcBall;
+		_mode = PWModernCamera() ? Mode::Polar : Mode::ArcBall;
 	}
 	else if (_handPosition.has_value() && actionSystem.Get(input::BindableActionMap::MOVE))
 	{

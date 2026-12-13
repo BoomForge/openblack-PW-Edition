@@ -43,7 +43,8 @@ jobs:
         run: |
           mkdir -p dist/BW-PW
           cmake --install cmake-build-presets/ninja-multi-vcpkg --config Release --prefix "$PWD/dist/BW-PW/runtime"
-          cp pw-linux/play.sh pw-linux/README.md HANDOFF.md dist/BW-PW/
+          cp pw-linux/play.sh pw-linux/install-desktop.sh pw-linux/README.md HANDOFF.md dist/BW-PW/
+          bash -n dist/BW-PW/play.sh dist/BW-PW/install-desktop.sh
           chmod +x dist/BW-PW/play.sh
           mkdir -p dist/BW-PW/texture-overrides/{meshes,terrain}
           dist/BW-PW/runtime/bin/openblack --help
