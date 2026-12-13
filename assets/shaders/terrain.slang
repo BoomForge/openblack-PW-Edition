@@ -22,6 +22,7 @@ struct VOut
     float lightLevel;
     float waterAlpha;
     float distance;
+    float3 worldPosition;
 }
 
 struct Camera
@@ -72,7 +73,23 @@ VOut vertexMain(Vertex input)
     output.lightLevel = float(input.lightLevel & 255) / 255.0;
     output.waterAlpha = input.waterAlpha;
     output.distance = mul(camera.view, worldPosition).z;
+    output.worldPosition=worldPosition.xyz;
     return output;
+}
+
+
+// Height-from-albedo approximation. Surface-gradient bump, no tangent or extra texture required.
+// Clamp gradients and attenuate at grazing angles / subpixel geometry to limit shimmer.
+float3 reliefNormal(float3 n,float3 p,float height,float strength)
+{
+    float3 dx=ddx(p),dy=ddy(p);
+    float3 rx=cross(dy,n),ry=cross(n,dx);
+    float determinant=dot(dx,rx);
+    float gradientScale=abs(determinant);
+    float3 gradient=(rx*ddx(height)+ry*ddy(height))*(determinant<0.0?-1.0:1.0)/max(gradientScale,0.00001);
+    float magnitude=length(gradient);
+    gradient*=min(1.0,2.0/max(magnitude,0.00001));
+    return normalize(n-gradient*strength);
 }
 
 [shader("fragment")]
@@ -87,6 +104,23 @@ float4 fragmentMain(VOut input) : SV_Target
         float3 first = materials.Sample(float3(input.uv, input.firstMaterialID[i])).rgb;
         float3 second = materials.Sample(float3(input.uv, input.secondMaterialID[i])).rgb;
         color += lerp(first, second, input.materialBlend[i]) * input.weight[i];
+    }
+    if(terrain.skyAndBump.w>0.001)
+    {
+        float3 face=cross(ddx(input.worldPosition),ddy(input.worldPosition));
+        float3 n=face*rsqrt(max(dot(face,face),0.000001));
+        if(n.y<0.0) n=-n;
+        float h=dot(color,float3(0.299,0.587,0.114));
+        float3 bump=reliefNormal(n,input.worldPosition,h,0.45);
+        float3 light=normalize(float3(-0.55,0.65,-0.38));
+        float direct=saturate(dot(bump,light));
+        float diffuse=0.72+0.58*direct;
+        float fade=1.0-smoothstep(120.0,600.0,abs(input.distance));
+        // Broad slope lighting remains visible at distance; fine relief fades out.
+        float broad=0.72+0.58*saturate(dot(n,light));
+        float response=lerp(broad,diffuse,fade);
+        float coastal=smoothstep(0.0,1.0,input.waterAlpha);
+        color*=lerp(1.0,response,terrain.skyAndBump.w*coastal*saturate(terrain.skyAndBump.x/2.0));
     }
     color *= lerp(1.0, bumpTexture.Sample(input.uv).r * 2.0, terrain.skyAndBump.y);
     if (input.distance < 200.0)

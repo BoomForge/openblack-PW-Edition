@@ -426,6 +426,8 @@ bool Gui::ShowMenu() noexcept
 				graphics.pwPostAA=aa; graphics.pwContactAO=ao; graphics.pwSoftLighting=soft;
 				graphics.pwHaze=haze; graphics.pwHazeDistance=320.0f; graphics.pwColorGrade=grade;
 				graphics.pwGlow=glow; graphics.pwTerrainSoftness=terrain; graphics.pwWideAO=wide;
+				graphics.pwHDR=aa&&ao>0; graphics.pwExposure=0; graphics.pwSurfaceRelief=aa?(wide?0.85f:0.55f):0;
+				graphics.pwTerrainLight=aa?(wide?0.85f:0.55f):0; graphics.pwCoastalAOProtection=true;
 			};
 			if (ImGui::MenuItem("Classic (no post effects)")) preset(false,0,0,0,0,0,0,false);
 			if (ImGui::MenuItem("Low (soft lighting + AA)")) preset(true,0,0.65f,0,0.25f,0,0.35f,false);
@@ -441,7 +443,13 @@ bool Gui::ShowMenu() noexcept
 			ImGui::SliderFloat("Haze distance", &graphics.pwHazeDistance, 50.0f, 2000.0f, "%.0f");
 			ImGui::SliderFloat("Natural colour grade", &graphics.pwColorGrade, 0.0f, 1.0f, "%.2f");
 			ImGui::SliderFloat("Highlight glow", &graphics.pwGlow, 0.0f, 1.0f, "%.2f");
-			ImGui::TextWrapped("AO and haze require sampleable depth. Atmospheric costs more than Balanced. Classic bypasses post-processing.");
+			ImGui::Separator();
+			ImGui::Checkbox("HDR scene + tone mapping", &graphics.pwHDR);
+			ImGui::SliderFloat("HDR exposure (EV)", &graphics.pwExposure, -2.0f, 2.0f, "%.2f");
+			ImGui::SliderFloat("Automatic surface relief", &graphics.pwSurfaceRelief, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat("Terrain directional lighting", &graphics.pwTerrainLight, 0.0f, 1.0f, "%.2f");
+			ImGui::Checkbox("Protect shoreline from AO", &graphics.pwCoastalAOProtection);
+			ImGui::TextWrapped("HDR uses a floating-point scene target where supported. Surface relief is estimated from colour, not a true normal map. AO/haze require sampleable depth.");
 			ImGui::EndMenu();
 		}
 

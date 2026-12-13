@@ -41,3 +41,6 @@ Graphics menu: Classic bypasses post effects and restores legacy material lighti
 
 ### Atmospheric presentation
 Balanced now adds mild distance haze, natural colour grading, highlight glow and terrain softness. Atmospheric enables stronger values and an optional wider AO sampling ring. All controls are independent; Classic disables the post pass and restores legacy lighting/bump strengths. Low avoids depth effects and glow. Haze is screen-depth-based, not volumetric, and follows the legacy sky time of day. Highlight glow is a small local approximation, not a full bloom chain. Settings remain session-only; profile GPU performance before choosing Atmospheric on older hardware.
+
+### HDR and material depth preview
+Graphics menu adds optional float HDR scene target with SDR tone mapping/exposure, automatic albedo-derived bump response, terrain directional lighting, and shoreline AO protection. HDR uses the legacy material colour space, not a full linear-light PBR pipeline or HDR monitor output. Low/Classic avoid the float target, and unsupported devices fall back to SDR. Shore protection fades AO near water level; original water/terrain alpha boundaries may still need a separate fix. No authored normal/roughness maps yet.

@@ -101,7 +101,7 @@ private:
 	void DrawSky(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, SDL_GPUGraphicsPipeline* pipeline,
 	             const Camera& camera) const;
 	[[nodiscard]] bool DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* defaultTarget,
-	                            SDL_GPUTexture* defaultDepthStencil = nullptr) const noexcept;
+	                            SDL_GPUTexture* defaultDepthStencil = nullptr, bool hdr = false) const noexcept;
 
 	RendererSdl3Gpu(std::unique_ptr<SDL_GPUDevice, SdlGpuDeleter>&& device,
 	                const std::array<Pipelines, static_cast<size_t>(RenderPass::_count)>& pipelines) noexcept;
@@ -120,6 +120,8 @@ private:
 	bool _depthSampleable {};
 	SDL_GPUGraphicsPipeline* _postPipeline {};
 	std::unique_ptr<FrameBuffer> _postScene;
+	Pipelines _hdrPipelines {};
+	bool _hdrAvailable {};
 	glm::uvec2 _depthStencilResolution {};
 	mutable std::deque<SDL_GPUFence*> _pendingUploads;
 };

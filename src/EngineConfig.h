@@ -66,6 +66,11 @@ struct EngineConfig
 	float pwGlow {0.12f};
 	float pwTerrainSoftness {0.45f};
 	bool pwWideAO {false};
+	bool pwHDR {true};
+	float pwExposure {0.0f};
+	float pwSurfaceRelief {0.55f};
+	float pwTerrainLight {0.55f};
+	bool pwCoastalAOProtection {true};
 
 	float cameraXFov {70.0f};
 	float cameraNearClip {1.0f};

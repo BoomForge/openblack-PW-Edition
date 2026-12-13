@@ -5,7 +5,10 @@ struct PostSettings {
     float4 viewport; // inverse width, inverse height, AA enabled, AO strength
     float4 projection; // A, B, C, D of projection z/w
     float4 atmosphere; // haze amount, haze distance, grade, highlight glow
-    float4 environment; // sky type, wide AO, spare, spare
+    float4 environment; // sky type, wide AO, HDR, exposure EV
+    float4 worldY; // inverse view row 1
+    float4 coast; // projection X/Y, coastal protection enabled, water visible
+    float4 reserved;
 }
 [[vk::binding(0, 2)]] Sampler2D sceneColor;
 [[vk::binding(1, 2)]] Sampler2D sceneDepth;
@@ -20,11 +23,32 @@ VOut vertexMain(Vertex input)
 }
 
 float luminance(float3 c) { return dot(c,float3(0.299,0.587,0.114)); }
-float3 colorAt(float2 uv) { return sceneColor.SampleLevel(saturate(uv),0).rgb; }
+float3 colorAt(float2 uv)
+{
+    float3 c=sceneColor.SampleLevel(saturate(uv),0).rgb;
+    if(settings.environment.z>0.5)
+    {
+        c=max(0.0,c)*exp2(settings.environment.w);
+        // Extended Reinhard on scene luminance, preserves colour ratios.
+        float l=luminance(c);
+        const float white=1.75;
+        c*= (1.0+l/(white*white))/(1.0+l);
+    }
+    return saturate(c);
+}
 float viewDepth(float raw)
 {
     float denom=raw*settings.projection.z-settings.projection.x;
     return abs((settings.projection.y-raw*settings.projection.w)/(abs(denom)<0.000001?0.000001:denom));
+}
+float coastalWeight(float2 uv,float z)
+{
+    if(settings.coast.z<0.5||settings.coast.w<0.5) return 1.0;
+    float2 ndc=float2(uv.x*2.0-1.0,1.0-uv.y*2.0);
+    float3 p=float3(ndc.x*z/settings.coast.x,ndc.y*z/settings.coast.y,z);
+    float y=dot(settings.worldY.xyz,p)+settings.worldY.w;
+    // Ocean is at y=0. Suppress the mixed transparent shoreline and submerged surfaces.
+    return smoothstep(0.7,5.0,y);
 }
 float depthAt(float2 uv)
 {
@@ -50,7 +74,7 @@ float aoRing(float2 uv,float z,float2 slope,float radius,float range)
         float neighbor=viewDepth(d);
         float delta=z+dot(slope,offset)-neighbor;
         float nearby=1.0-smoothstep(range*0.35,range,abs(z-neighbor));
-        sum+=smoothstep(range*0.035,range*0.24,delta)*nearby;
+        sum+=smoothstep(range*0.035,range*0.24,delta)*nearby*coastalWeight(at,neighbor);
     }
     return saturate(sum/8.0);
 }
@@ -129,7 +153,7 @@ float4 fragmentMain(VOut input) : SV_Target
             if(z<5000.0)
             {
                 if(settings.viewport.w>0.001)
-                    result*=1.0-settings.viewport.w*contactAO(uv,z)*0.82*(1.0-smoothstep(300.0,1100.0,z));
+                    result*=1.0-settings.viewport.w*contactAO(uv,z)*coastalWeight(uv,z)*0.82*(1.0-smoothstep(300.0,1100.0,z));
                 if(settings.atmosphere.x>0.001)
                 {
                     float d=max(0.0,z-45.0)/max(50.0,settings.atmosphere.y);

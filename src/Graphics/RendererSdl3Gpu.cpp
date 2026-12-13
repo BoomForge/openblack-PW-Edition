@@ -504,6 +504,52 @@ std::unique_ptr<RendererInterface> RendererSdl3Gpu::Create(bool vsync) noexcept
 	renderer->_postPipeline=CreatePipeline(renderer->_gpuDevice.get(),mainColorFormat,k_PostVertexShaderCreateInfo,
 	    k_PostFragmentShaderCreateInfo,k_PostVertexInputStateByVertex);
 	if(!renderer->_postPipeline) SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"PW post-processing unavailable; using direct rendering");
+
+	{
+		auto* device=renderer->_gpuDevice.get();
+		constexpr auto format=SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		if(SDL_GPUTextureSupportsFormat(device,format,SDL_GPU_TEXTURETYPE_2D,SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER))
+		{
+			auto& hdr=renderer->_hdrPipelines;
+			hdr = {
+	    .sky = CreatePipeline(device, format, k_SkyVertexShaderCreateInfo, k_SkyFragmentShaderCreateInfo,
+	                          k_SkyVertexInputStateByVertex, depthFormat),
+	    .water = CreatePipeline(device, format, k_WaterVertexShaderCreateInfo,
+	                            k_WaterFragmentShaderCreateInfo, k_WaterVertexInputStateByVertex, depthFormat),
+	    .terrain =
+	        CreatePipeline(device, format, k_TerrainVertexShaderCreateInfo, k_TerrainFragmentShaderCreateInfo,
+	                       k_TerrainVertexInputStateByVertex, depthFormat, true, SDL_GPU_CULLMODE_BACK),
+	    .sprites = CreatePipeline(device, format, k_SpriteVertexShaderCreateInfo,
+	                              k_SpriteFragmentShaderCreateInfo, k_SpriteVertexInputStateByVertex, depthFormat, true,
+	                              SDL_GPU_CULLMODE_NONE, false, AdditiveBlend::ColorAndAlpha),
+	    .lines = CreatePipeline(device, format, k_LineVertexShaderCreateInfo, k_LineFragmentShaderCreateInfo,
+	                            k_LineVertexInputStateByVertex, depthFormat, false, SDL_GPU_CULLMODE_NONE, true,
+	                            AdditiveBlend::Disabled, SDL_GPU_PRIMITIVETYPE_LINELIST),
+	};
+			bool meshPipelinesValid=true;
+					for (size_t blend = 0; blend < 3; ++blend)
+		{
+			for (size_t depthWrite = 0; depthWrite < 2; ++depthWrite)
+			{
+				auto*& pipeline = hdr.objects.at(blend * 2 + depthWrite);
+				pipeline =
+				    CreatePipeline(device, format, k_ObjectVertexShaderCreateInfo, k_ObjectFragmentShaderCreateInfo,
+				                   k_ObjectVertexInputStateByVertex, depthFormat, blend != 0, SDL_GPU_CULLMODE_NONE,
+				                   depthWrite != 0, blend == 2 ? AdditiveBlend::Color : AdditiveBlend::Disabled);
+				meshPipelinesValid &= pipeline != nullptr;
+				auto*& treePipeline = hdr.vegetation.at(blend * 2 + depthWrite);
+				treePipeline = CreatePipeline(device, format, k_VegetationVertexShaderCreateInfo,
+				                              k_VegetationFragmentShaderCreateInfo, k_VegetationVertexInputStateByVertex,
+				                              depthFormat, blend != 0, SDL_GPU_CULLMODE_NONE, depthWrite != 0,
+				                              blend == 2 ? AdditiveBlend::Color : AdditiveBlend::Disabled);
+				meshPipelinesValid &= treePipeline != nullptr;
+			}
+		}
+			renderer->_hdrAvailable=meshPipelinesValid&&hdr.sky&&hdr.water&&hdr.terrain&&hdr.sprites&&hdr.lines;
+			if(!renderer->_hdrAvailable) hdr.Release(device);
+		}
+		if(!renderer->_hdrAvailable) SPDLOG_LOGGER_INFO(spdlog::get("graphics"),"PW HDR target unavailable; using SDR scene target");
+	}
 	return renderer;
 }
 
@@ -517,6 +563,7 @@ RendererSdl3Gpu::RendererSdl3Gpu(std::unique_ptr<SDL_GPUDevice, SdlGpuDeleter>&&
 RendererSdl3Gpu::~RendererSdl3Gpu() noexcept
 {
 	_postScene.reset();
+	_hdrPipelines.Release(_gpuDevice.get());
 	if(_postPipeline) SDL_ReleaseGPUGraphicsPipeline(_gpuDevice.get(),_postPipeline);
 	for (auto* fence : _pendingUploads)
 	{
@@ -748,17 +795,25 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	const float haze=_depthSampleable?std::clamp(config.pwHaze,0.0f,1.0f):0.0f;
 	const float grade=std::clamp(config.pwColorGrade,0.0f,1.0f);
 	const float glow=std::clamp(config.pwGlow,0.0f,1.0f);
-	bool post=_postPipeline&&!mainDesc.frameBuffer&&(config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f)&&resolution.x<=65535&&resolution.y<=65535;
-	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution))
+	bool hdr=config.pwHDR&&_hdrAvailable;
+	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f)&&resolution.x<=65535&&resolution.y<=65535;
+	const auto sdrFormat=fromSdl(SDL_GetGPUSwapchainTextureFormat(_gpuDevice.get(),reinterpret_cast<SDL_Window*>(window.GetHandle())));
+	const auto sceneFormat=hdr?TextureFormat::RGBA16F:sdrFormat;
+	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution||_postScene->colorFormat!=sceneFormat))
 	{
-		_postScene=CreateFrameBuffer("PW scene color",glm::u16vec2(resolution),
-		    fromSdl(SDL_GetGPUSwapchainTextureFormat(_gpuDevice.get(),reinterpret_cast<SDL_Window*>(window.GetHandle()))),std::nullopt);
+		_postScene=CreateFrameBuffer("PW scene color",glm::u16vec2(resolution),sceneFormat,std::nullopt);
+		if(!_postScene&&hdr)
+		{
+			_hdrAvailable=false; hdr=false;
+			_postScene=CreateFrameBuffer("PW SDR scene color",glm::u16vec2(resolution),sdrFormat,std::nullopt);
+		}
 	}
 	if(post&&!_postScene) post=false;
+	hdr=hdr&&post;
 	if(!post) _postScene.reset();
 	{
 		auto section = profiler.BeginScoped(Profiler::Stage::MainPass);
-		if (!DrawPass(mainDesc,cmdBufferMain,post?toSdl(_postScene->colorAttachment):output,_depthStencil))
+		if (!DrawPass(mainDesc,cmdBufferMain,post?toSdl(_postScene->colorAttachment):output,_depthStencil,hdr))
 		{
 			SDL_SubmitGPUCommandBuffer(cmdBufferMain);
 			return;
@@ -780,11 +835,15 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		};
 		SDL_BindGPUFragmentSamplers(pass,0,bindings,2);
 		const auto& proj=drawDesc.camera->GetProjectionMatrix();
-		const std::array<glm::vec4,4> settings{{
+		const auto inverseView=glm::inverse(drawDesc.camera->GetViewMatrix(Camera::Interpolation::Current));
+		const std::array<glm::vec4,7> settings{{
 		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
 		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
 		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
-		    {Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f,config.pwWideAO?1.0f:0.0f,0.0f,0.0f}
+		    {Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f,config.pwWideAO?1.0f:0.0f,hdr?1.0f:0.0f,std::clamp(config.pwExposure,-2.0f,2.0f)},
+		    {inverseView[0].y,inverseView[1].y,inverseView[2].y,inverseView[3].y},
+		    {proj[0][0],proj[1][1],config.pwCoastalAOProtection?1.0f:0.0f,mainDesc.drawWater?1.0f:0.0f},
+		    {0.0f,0.0f,0.0f,0.0f}
 		}};
 		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
 		DrawGeometry(pass,_postPipeline,*_spriteQuad);
@@ -858,12 +917,12 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 }
 
 bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* defaultTarget,
-                               SDL_GPUTexture* defaultDepthStencil) const noexcept
+                               SDL_GPUTexture* defaultDepthStencil, bool hdr) const noexcept
 {
 	auto& profiler = Locator::profiler::value();
 	const auto& camera = *desc.camera;
 	const auto& textures = Locator::resources::value().GetTextures();
-	const auto& pipelines = _pipelines.at(static_cast<size_t>(desc.viewId));
+	const auto& pipelines = hdr ? _hdrPipelines : _pipelines.at(static_cast<size_t>(desc.viewId));
 	const bool isReflection = desc.viewId == RenderPass::Reflection;
 	const auto* frameBuffer = desc.frameBuffer;
 	const SDL_GPUColorTargetInfo colorTarget = {
@@ -958,7 +1017,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			const std::array<glm::mat4, 2> cameraData {view, viewProj};
 			const float softness=std::clamp(Locator::config::value().pwTerrainSoftness,0.0f,1.0f);
 			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), desc.bumpMapStrength*(1.0f-0.40f*softness),
-			                            desc.smallBumpMapStrength*(1.0f-0.75f*softness), 0.0f};
+			                            desc.smallBumpMapStrength*(1.0f-0.75f*softness), Locator::config::value().pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
 			SDL_PushGPUFragmentUniformData(commandBuffer, 0, &skyAndBump, sizeof(skyAndBump));
 			struct BlockData
@@ -1349,7 +1408,7 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			const SDL_GPUTextureSamplerBinding diffuse {toSdl(texture->handle), toSdl(texture->samplerHandle)};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, &diffuse, 1);
 			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType(),
-			                          primitive.thresholdAlpha ? primitive.alphaCutoutThreshold : 0.0f, Locator::config::value().pwSoftLighting, 0};
+			                          primitive.thresholdAlpha ? primitive.alphaCutoutThreshold : 0.0f, Locator::config::value().pwSoftLighting, Locator::config::value().pwSurfaceRelief};
 			SDL_PushGPUFragmentUniformData(commandBuffer, 0, &skyAlpha, sizeof(skyAlpha));
 			const auto pipelineIndex = static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);
 			SDL_BindGPUGraphicsPipeline(renderPass, pipelines.at(pipelineIndex));
