@@ -3,7 +3,7 @@
 
 int main()
 {
-	using namespace openblack::pw;
+	using namespace pw;
 	static_assert(RequestQuitOnEscape(false));
 	static_assert(!RequestQuitOnEscape(true));
 	static_assert(QuitConfirmed(true, 1));

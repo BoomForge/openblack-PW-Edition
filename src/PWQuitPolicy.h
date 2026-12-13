@@ -1,6 +1,6 @@
 #pragma once
 
-namespace openblack::pw
+namespace pw
 {
 constexpr bool RequestQuitOnEscape(bool repeated) noexcept
 {
@@ -11,4 +11,4 @@ constexpr bool QuitConfirmed(bool dialogShown, int button) noexcept
 {
 	return dialogShown && button == 1;
 }
-} // namespace openblack::pw
+} // namespace pw

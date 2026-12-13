@@ -4,7 +4,7 @@
 
 #include "PWQuitPolicy.h"
 
-namespace openblack::pw
+namespace pw
 {
 // Native modal; fail closed when no window or the dialog cannot be shown.
 inline bool ConfirmEditorQuit(SDL_Window* parent) noexcept
@@ -25,4 +25,4 @@ inline bool ConfirmEditorQuit(SDL_Window* parent) noexcept
 	const bool shown = SDL_ShowMessageBox(&dialog, &selected);
 	return QuitConfirmed(shown, selected);
 }
-} // namespace openblack::pw
+} // namespace pw
