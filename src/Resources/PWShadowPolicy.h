@@ -16,6 +16,14 @@ constexpr float ShadowGradientLimit(float radius,float depthRange) noexcept {
 constexpr float ShadowFallbackBias(float radius,unsigned size,float depthRange,float softness) noexcept {
     return size&&depthRange>0 ? (2.0f*radius/float(size))*std::clamp(softness,0.5f,3.0f)*2.0f/depthRange : 0.0f;
 }
+// Enable terrain as a caster only on explicit request. It remains a receiver
+// regardless of this policy; disabling terrain never disables tree shadows.
+constexpr bool TerrainShadowCaster(bool drawIsland,bool enabled) noexcept {
+    return drawIsland && enabled;
+}
+constexpr float ShadowTransition(float radius,unsigned size,float depthRange) noexcept {
+    return size&&depthRange>0 ? std::max(0.15f,0.7f*radius/float(size))/depthRange : 0.0f;
+}
 constexpr float ShadowDayStrength(float sky) noexcept {
     return std::clamp((sky-0.25f)/1.75f,0.0f,1.0f);
 }

@@ -49,3 +49,6 @@ Graphics menu adds optional float HDR scene target with SDR tone mapping/exposur
 Graphics > Sun shadows selects Off / 512 / 1024 / 2048 map. Adjust shadow strength, range (local coverage radius), softness and contrast independently. A single directional map follows the camera focus; shadows fade at its edges, at night and near water. Classic/Low disable the shadow pass. This first implementation reuses the scene pipelines; it is not cascaded or depth-only and does not shadow reflections. Benchmark and tune before enabling on weak hardware. Contrast is a bounded luminance curve; zero is neutral.
 
 Shadow bias is adjustable in Graphics. Receiver-plane correction compensates each PCF tap for local surface slope, reducing self-shadowing on terrain. Raise bias only if acne persists; excessive bias can detach shadows from casters. Visual validation on steep terrain remains important.
+
+### Shadow stability fallback
+Terrain casts shadows is experimental and disabled by default. Terrain still receives directional shadows from trees, buildings and other opaque/cutout objects; mountains do not cast shadows in the default mode. A diagnostic shadow mask shows the shadow contribution alone (white = lit, dark = shadow). The experimental terrain mode uses conservative slope confidence and depth smoothing; enable only after visual testing.

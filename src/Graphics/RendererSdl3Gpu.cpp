@@ -830,7 +830,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	const unsigned shadowSize=pw::ShadowMapSize(config.pwShadowQuality);
 	float shadowStrength=std::clamp(config.pwShadowStrength,0.0f,1.0f)*pw::ShadowDayStrength(sky);
 	glm::mat4 lightViewProjection(1.0f);
-	float shadowBias=0.0f, shadowGradientLimit=0.0f, shadowFallbackBias=0.0f;
+	float shadowBias=0.0f, shadowGradientLimit=0.0f, shadowFallbackBias=0.0f, shadowTransition=0.0f;
 	bool shadowReady=false;
 	bool hdr=config.pwHDR&&_hdrAvailable;
 	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
@@ -871,11 +871,13 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		shadowBias=pw::ShadowBias(radius,shadowSize,farPlane-nearPlane)*std::clamp(config.pwShadowBiasScale,0.5f,4.0f);
 		shadowGradientLimit=pw::ShadowGradientLimit(radius,farPlane-nearPlane);
 		shadowFallbackBias=pw::ShadowFallbackBias(radius,shadowSize,farPlane-nearPlane,config.pwShadowSoftness);
+		shadowTransition=pw::ShadowTransition(radius,shadowSize,farPlane-nearPlane);
 		DrawSceneDesc shadowDesc=mainDesc;
 		shadowDesc.camera=&lightCamera;
 		shadowDesc.viewId=RenderPass::Main;
 		shadowDesc.frameBuffer=nullptr;
 		shadowDesc.drawSky=false;shadowDesc.drawWater=false;shadowDesc.drawSprites=false;
+		shadowDesc.drawIsland=pw::TerrainShadowCaster(mainDesc.drawIsland,config.pwTerrainCastsShadows);
 		shadowDesc.drawBoundingBoxes=false;shadowDesc.drawFootpaths=false;shadowDesc.drawStreams=false;
 		shadowReady=DrawPass(shadowDesc,cmdBufferMain,toSdl(_shadowColor->colorAttachment),_shadowDepth,false,true);
 	}
@@ -910,7 +912,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		SDL_BindGPUFragmentSamplers(pass,0,bindings,3);
 		const auto& proj=drawDesc.camera->GetProjectionMatrix();
 		const auto inverseView=glm::inverse(drawDesc.camera->GetViewMatrix(Camera::Interpolation::Current));
-		const std::array<glm::vec4,16> settings{{
+		const std::array<glm::vec4,17> settings{{
 		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
 		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
 		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
@@ -920,7 +922,8 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		    {shadowStrength,shadowReady?1.0f/float(shadowSize):0.0f,shadowBias,std::clamp(config.pwShadowSoftness,0.5f,3.0f)},
 		    {contrast,config.pwShadowQuality>=2?1.0f:0.0f,shadowGradientLimit,shadowFallbackBias},
 		    inverseView[0],inverseView[1],inverseView[2],inverseView[3],
-		    lightViewProjection[0],lightViewProjection[1],lightViewProjection[2],lightViewProjection[3]
+		    lightViewProjection[0],lightViewProjection[1],lightViewProjection[2],lightViewProjection[3],
+		    {shadowTransition,config.pwShadowDebug&&shadowReady?1.0f:0.0f,config.pwTerrainCastsShadows?1.0f:0.0f,0.0f}
 		}};
 		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
 		DrawGeometry(pass,_postPipeline,*_spriteQuad);

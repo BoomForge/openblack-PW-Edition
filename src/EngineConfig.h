@@ -77,6 +77,9 @@ struct EngineConfig
 	float pwShadowRange {220.0f};
 	float pwShadowSoftness {1.35f};
 	float pwShadowBiasScale {1.0f};
+	// Terrain self-shadowing is experimental; the stable default retains object casters.
+	bool pwTerrainCastsShadows {false};
+	bool pwShadowDebug {false};
 
 	float cameraXFov {70.0f};
 	float cameraNearClip {1.0f};

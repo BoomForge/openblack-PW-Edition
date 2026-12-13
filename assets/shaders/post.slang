@@ -12,6 +12,7 @@ struct PostSettings {
     float4 look; // contrast, high-quality PCF, max receiver gradient, fallback bias
     float4 viewCol0,viewCol1,viewCol2,viewCol3;
     float4 lightCol0,lightCol1,lightCol2,lightCol3;
+    float4 shadowTuning; // depth transition, diagnostic mask, terrain caster mode, spare
 }
 [[vk::binding(0, 2)]] Sampler2D sceneColor;
 [[vk::binding(1, 2)]] Sampler2D sceneDepth;
@@ -74,7 +75,9 @@ float shadowCompare(float2 uv,float3 receiver,float2 slope,float bias)
     if(any(tap<0.0)||any(tap>1.0)) return 0.0;
     float planeDepth=receiver.z+dot(slope,tap-receiver.xy);
     float caster=shadowDepth.SampleLevel(tap,0).r;
-    return caster>planeDepth+bias?1.0:0.0;
+    // A short continuous depth transition reduces quantization noise rather
+    // than turning a single inaccurate comparison into a fully dark texel.
+    return smoothstep(bias,bias+max(settings.shadowTuning.x,0.000001),caster-planeDepth);
 }
 float directionalShadow(float3 receiver,float2 slope,float bias)
 {
@@ -204,6 +207,7 @@ float4 fragmentMain(VOut input) : SV_Target
         float determinant=dx.x*dy.y-dx.y*dy.x;
         float2 slope=float2(0.0,0.0);
         float bias=settings.shadowInfo.z;
+        float confidence=1.0;
         // At object silhouettes a 2x2 quad can span unrelated surfaces.
         // Use a bounded conservative fallback there, not the cross-edge slope.
         if(abs(determinant)>1e-10 && depthJump<max(3.0,z*0.06))
@@ -214,15 +218,21 @@ float4 fragmentMain(VOut input) : SV_Target
             float residual=min(length(slope-clamped)*settings.shadowInfo.y*settings.shadowInfo.w,
                                settings.look.w);
             bias+=residual;
+            // Extremely steep light-space receivers produce unreliable
+            // comparisons. Fade the experimental terrain self-shadow here.
+            if(settings.shadowTuning.z>0.5)
+                confidence=1.0-smoothstep(limit*0.6,limit*1.35,max(abs(slope.x),abs(slope.y)));
             slope=clamped;
         }
         else
         {
             bias+=settings.look.w;
+            if(settings.shadowTuning.z>0.5) confidence=0.0;
         }
         if(raw>0.000001&&z<5000.0)
-            shadow=directionalShadow(receiver,slope,bias)*coastalWeight(uv,z);
+            shadow=directionalShadow(receiver,slope,bias)*coastalWeight(uv,z)*confidence;
     }
+    if(settings.shadowTuning.y>0.5) return float4(float3(1.0-shadow,1.0-shadow,1.0-shadow),1.0);
     if(settings.viewport.w>0.001||settings.atmosphere.x>0.001||settings.shadowInfo.x>0.001)
     {
         float raw=sceneDepth.SampleLevel(uv,0).r;
