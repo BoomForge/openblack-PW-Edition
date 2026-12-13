@@ -434,6 +434,7 @@ bool Gui::ShowMenu() noexcept
 				graphics.pwShadowRange=wide?280.0f:220.0f;
 				graphics.pwShadowSoftness=1.35f; graphics.pwShadowBiasScale=1.0f;
 				graphics.pwTerrainCastsShadows=false; graphics.pwShadowDebug=false;
+				graphics.pwPBR=aa&&ao>0; graphics.pwPBRStrength=wide?0.8f:0.65f; graphics.pwPBRSpecular=0.65f;
 			};
 			if (ImGui::MenuItem("Classic (no post effects)")) preset(false,0,0,0,0,0,0,false);
 			if (ImGui::MenuItem("Low (soft lighting + AA)")) preset(true,0,0.65f,0,0.25f,0,0.35f,false);
@@ -464,6 +465,9 @@ bool Gui::ShowMenu() noexcept
 			ImGui::SliderFloat("Shadow bias", &graphics.pwShadowBiasScale, 0.5f, 4.0f, "%.2f");
 			ImGui::TextWrapped("Trees, buildings and rocks cast onto terrain. Terrain casting is optional until steep-slope artefacts are validated. Low and Classic disable shadows.");
 			ImGui::SliderFloat("Automatic surface relief", &graphics.pwSurfaceRelief, 0.0f, 1.0f, "%.2f");
+			ImGui::Checkbox("PBR material lighting", &graphics.pwPBR);
+			ImGui::SliderFloat("PBR blend", &graphics.pwPBRStrength, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat("Material specular", &graphics.pwPBRSpecular, 0.0f, 1.0f, "%.2f");
 			ImGui::SliderFloat("Terrain directional lighting", &graphics.pwTerrainLight, 0.0f, 1.0f, "%.2f");
 			ImGui::Checkbox("Protect shoreline from AO", &graphics.pwCoastalAOProtection);
 			ImGui::TextWrapped("HDR uses a floating-point scene target where supported. Surface relief is estimated from colour, not a true normal map. AO/haze require sampleable depth.");

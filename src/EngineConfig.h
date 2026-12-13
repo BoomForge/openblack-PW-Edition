@@ -69,6 +69,9 @@ struct EngineConfig
 	bool pwHDR {true};
 	float pwExposure {0.0f};
 	float pwSurfaceRelief {0.55f};
+	bool pwPBR {true};
+	float pwPBRStrength {0.65f};
+	float pwPBRSpecular {0.65f};
 	float pwTerrainLight {0.55f};
 	bool pwCoastalAOProtection {true};
 	float pwContrast {0.18f};

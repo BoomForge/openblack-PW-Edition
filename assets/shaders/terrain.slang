@@ -40,6 +40,8 @@ struct Block
 struct Terrain
 {
     float4 skyAndBump;
+    float4 eyeAndPBR;
+    float4 surface;
 }
 
 [[vk::binding(0, 1)]] ConstantBuffer<Camera> camera;
@@ -92,6 +94,29 @@ float3 reliefNormal(float3 n,float3 p,float height,float strength)
     return normalize(n-gradient*strength);
 }
 
+
+// GGX direct-light response with approximate sky ambient.
+float3 pbrLight(float3 albedo,float3 n,float3 v,float3 l,float rough,float metal,float daylight,float specular)
+{
+    float3 base=pow(saturate(albedo),2.2);
+    rough=clamp(rough,0.28,1.0);
+    float3 h=normalize(v+l+float3(0.00001,0,0));
+    float nl=saturate(dot(n,l)),nv=max(0.05,saturate(dot(n,v)));
+    float nh=saturate(dot(n,h)),vh=saturate(dot(v,h));
+    float a=rough*rough,a2=a*a;
+    float d=nh*nh*(a2-1.0)+1.0;
+    float D=a2/max(3.14159*d*d,0.0001);
+    float k=(rough+1.0)*(rough+1.0)/8.0;
+    float G=(nl/max(nl*(1.0-k)+k,0.001))*(nv/max(nv*(1.0-k)+k,0.001));
+    float3 f0=lerp(float3(0.04,0.04,0.04),base,metal);
+    float3 F=f0+(1.0-f0)*pow(1.0-vh,5.0);
+    float3 diffuse=(1.0-F)*(1.0-metal)*base/3.14159;
+    float3 spec=D*G*F/max(4.0*nl*nv,0.001);
+    float sky=lerp(0.08,0.38,daylight);
+    float3 lit=base*sky*(1.0-metal*0.65)+daylight*nl*(diffuse*2.4+spec*specular*1.6);
+    return pow(max(lit,0.0),1.0/2.2);
+}
+
 [shader("fragment")]
 float4 fragmentMain(VOut input) : SV_Target
 {
@@ -121,6 +146,18 @@ float4 fragmentMain(VOut input) : SV_Target
         float response=lerp(broad,diffuse,fade);
         float coastal=smoothstep(0.0,1.0,input.waterAlpha);
         color*=lerp(1.0,response,terrain.skyAndBump.w*coastal*saturate(terrain.skyAndBump.x/2.0));
+    }
+    if(terrain.eyeAndPBR.w>0.001)
+    {
+        float3 face=cross(ddx(input.worldPosition),ddy(input.worldPosition));
+        float3 n=face*rsqrt(max(dot(face,face),0.000001));
+        if(n.y<0.0) n=-n;
+        float3 v=normalize(terrain.eyeAndPBR.xyz-input.worldPosition+float3(0.00001,0,0));
+        float3 light=normalize(float3(-0.55,0.65,-0.38));
+        float height=dot(color,float3(0.299,0.587,0.114));
+        n=reliefNormal(n,input.worldPosition,height,0.30*(1.0-smoothstep(120.0,600.0,abs(input.distance))));
+        float3 lit=pbrLight(color,n,v,light,0.86,0.0,saturate(terrain.skyAndBump.x/2.0),terrain.surface.x);
+        color=lerp(color,lit,saturate(terrain.eyeAndPBR.w)*smoothstep(0.0,1.0,input.waterAlpha));
     }
     color *= lerp(1.0, bumpTexture.Sample(input.uv).r * 2.0, terrain.skyAndBump.y);
     if (input.distance < 200.0)

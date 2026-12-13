@@ -27,7 +27,9 @@ struct ObjectCamera
 [[vk::binding(1, 0)]] StructuredBuffer<float4x4> matrices;
 [[vk::binding(0, 1)]] ConstantBuffer<ObjectCamera> camera;
 [[vk::binding(0, 2)]] Sampler2D diffuseTexture;
-[[vk::binding(0, 3)]] ConstantBuffer<float4> skyAlphaThreshold;
+[[vk::binding(1, 2)]] Sampler2D materialTexture;
+struct MaterialSettings { float4 skyAlphaThreshold; float4 eyeAndPBR; float4 surface; }
+[[vk::binding(0, 3)]] ConstantBuffer<MaterialSettings> material;
 
 [shader("vertex")]
 VOut vertexMain(Vertex input, uint instanceID : SV_InstanceID)
@@ -67,9 +69,47 @@ float3 reliefNormal(float3 n,float3 p,float height,float strength)
     return normalize(n-gradient*strength);
 }
 
+
+// GGX direct-light response with approximate sky ambient.
+float3 pbrLight(float3 albedo,float3 n,float3 v,float3 l,float rough,float metal,float daylight,float specular)
+{
+    float3 base=pow(saturate(albedo),2.2);
+    rough=clamp(rough,0.28,1.0);
+    float3 h=normalize(v+l+float3(0.00001,0,0));
+    float nl=saturate(dot(n,l)),nv=max(0.05,saturate(dot(n,v)));
+    float nh=saturate(dot(n,h)),vh=saturate(dot(v,h));
+    float a=rough*rough,a2=a*a;
+    float d=nh*nh*(a2-1.0)+1.0;
+    float D=a2/max(3.14159*d*d,0.0001);
+    float k=(rough+1.0)*(rough+1.0)/8.0;
+    float G=(nl/max(nl*(1.0-k)+k,0.001))*(nv/max(nv*(1.0-k)+k,0.001));
+    float3 f0=lerp(float3(0.04,0.04,0.04),base,metal);
+    float3 F=f0+(1.0-f0)*pow(1.0-vh,5.0);
+    float3 diffuse=(1.0-F)*(1.0-metal)*base/3.14159;
+    float3 spec=D*G*F/max(4.0*nl*nv,0.001);
+    float sky=lerp(0.08,0.38,daylight);
+    float3 lit=base*sky*(1.0-metal*0.65)+daylight*nl*(diffuse*2.4+spec*specular*1.6);
+    return pow(max(lit,0.0),1.0/2.2);
+}
+
+float3 mapNormal(float3 n,float3 p,float2 uv,float2 xy,float strength)
+{
+    float3 dx=ddx(p),dy=ddy(p);
+    float2 du=ddx(uv),dv=ddy(uv);
+    float det=du.x*dv.y-du.y*dv.x;
+    if(abs(det)<0.00000001) return n;
+    float3 t=(dx*dv.y-dy*du.y)/det;
+    float3 b=(dy*du.x-dx*dv.x)/det;
+    t-=n*dot(t,n);b-=n*dot(b,n);
+    t*=rsqrt(max(dot(t,t),0.000001));b*=rsqrt(max(dot(b,b),0.000001));
+    xy*=strength;
+    return normalize(n*sqrt(max(0.01,1.0-dot(xy,xy)))+t*xy.x+b*xy.y);
+}
+
 [shader("fragment")]
 float4 fragmentMain(VOut input) : SV_Target
 {
+    float4 skyAlphaThreshold=material.skyAlphaThreshold;
     float brightness = skyAlphaThreshold.x / 2.0;
     float ambient = brightness * 0.25 + 0.25;
     float3 lightDirection = normalize(float4(-4000, 1300, -1435, 1) - input.worldPosition).xyz;
@@ -93,7 +133,30 @@ float4 fragmentMain(VOut input) : SV_Target
         float directional=(lit-base)*0.7+0.28*(base-wrapped);
         lighting=max(0.12,lighting+brightness*directional*coverage*skyAlphaThreshold.w);
     }
+    float3 shaded=color.rgb*lighting;
+    if(material.eyeAndPBR.w>0.001)
+    {
+        float3 n=input.worldNormal*rsqrt(max(dot(input.worldNormal,input.worldNormal),0.000001));
+        float3 v=normalize(material.eyeAndPBR.xyz-input.worldPosition.xyz+float3(0.00001,0,0));
+        if(material.surface.z>0.5 && dot(n,v)<0.0) n=-n;
+        float rough=0.85,metal=0.0;
+        if(material.surface.x>0.5)
+        {
+            float4 map=materialTexture.Sample(input.uv);
+            n=mapNormal(n,input.worldPosition.xyz,input.uv,map.xy*2.0-1.0,skyAlphaThreshold.w);
+            rough=map.z;metal=map.w;
+        }
+        else
+        {
+            float height=dot(color.rgb,float3(0.299,0.587,0.114));
+            n=reliefNormal(n,input.worldPosition.xyz,height,skyAlphaThreshold.w*0.22);
+        }
+        if(material.surface.z>0.5) {rough=max(rough,0.72);metal=0.0;}
+        float3 light=normalize(float3(-0.55,0.65,-0.38));
+        float3 pbr=pbrLight(color.rgb,n,v,light,rough,metal,brightness,material.surface.y);
+        shaded=lerp(shaded,pbr,material.eyeAndPBR.w);
+    }
     if (color.a <= skyAlphaThreshold.y)
         discard;
-    return float4(color.rgb * lighting, color.a);
+    return float4(shaded, color.a);
 }

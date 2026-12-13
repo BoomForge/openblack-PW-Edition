@@ -39,7 +39,7 @@ static_assert(k_VegetationVertexShaderCreateInfo.num_storage_buffers == 2);
 static_assert(k_VegetationVertexShaderCreateInfo.num_samplers == 1);
 static_assert(k_VegetationVertexShaderCreateInfo.num_uniform_buffers == 1);
 static_assert(k_VegetationFragmentShaderCreateInfo.num_uniform_buffers == 1);
-static_assert(k_VegetationFragmentShaderCreateInfo.num_samplers == 1);
+static_assert(k_VegetationFragmentShaderCreateInfo.num_samplers == 2);
 static_assert(k_LineVertexBufferDescriptionByVertex.pitch == 32);
 static_assert(k_LineVertexAttributes[1].offset == 16);
 static_assert(k_LineVertexShaderCreateInfo.num_storage_buffers == 1);

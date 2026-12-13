@@ -164,6 +164,8 @@ struct Texture2d
 	std::optional<uint32_t> pwPackId {};
 	std::string pwRawSource {};
 	std::shared_ptr<Texture2d> pwReplacement {};
+	std::shared_ptr<Texture2d> pwMaterial {};
+	unsigned pwAuthoredMaterialMaps {};
 	[[nodiscard]] const Texture2d& Active() const noexcept { return pwReplacement ? *pwReplacement : *this; }
 };
 
