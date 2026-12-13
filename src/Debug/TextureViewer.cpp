@@ -34,7 +34,7 @@ TextureViewer::TextureViewer() noexcept
 
 void TextureViewer::BuildCatalog()
 {
-    const auto& resources = Locator::resources::value();
+    auto& resources = Locator::resources::value();
     const auto& textures = Locator::resources::value().GetTextures();
     const auto& meshes = Locator::resources::value().GetMeshes();
     std::map<entt::id_type, std::set<std::string>> usage;
