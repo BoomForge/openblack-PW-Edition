@@ -26,7 +26,7 @@ namespace openblack::input
 enum class BindableActionMap : uint64_t
 {
 	NONE                   = 0b000000000000000000000000000000000,
-	ALL                    = 0b111111111111111111111111111111111,
+	ALL                    = (1ull << 33) - 1,
 	HELP                   = 0b000000000000000000000000000000001, // F1
 	MOVE                   = 0b000000000000000000000000000000010, // LMB
 	ACTION                 = 0b000000000000000000000000000000100, // RMB
@@ -60,6 +60,8 @@ enum class BindableActionMap : uint64_t
 	QUICK_LOAD             = 0b001000000000000000000000000000000, // ctrl + l
 	PREVIOUS_LEASH         = 0b010000000000000000000000000000000, // v
 	NEXT_LEASH             = 0b100000000000000000000000000000000, // B
+	PW_PITCH_MODIFIER      = 1ull << 31, // Ctrl in PW mode
+	PW_SPEED_MODIFIER      = 1ull << 32, // Shift in PW mode
 };
 enum class UnbindableActionMap : uint8_t
 {

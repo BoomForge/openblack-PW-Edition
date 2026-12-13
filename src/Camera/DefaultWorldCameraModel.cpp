@@ -667,8 +667,9 @@ void DefaultWorldCameraModel::HandleActions(std::chrono::microseconds dt)
 		                     static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_BACKWARDS));
 		const auto right = static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_RIGHT)) -
 		                   static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_LEFT));
-		const bool pitchModifier = actionSystem.Get(input::BindableActionMap::ZOOM_ON);
-		const float speed = actionSystem.Get(input::BindableActionMap::ROTATE_ON) ? 2.0f : 1.0f;
+		const bool pitchModifier = actionSystem.Get(input::BindableActionMap::PW_PITCH_MODIFIER);
+		const bool speedModifier = actionSystem.Get(input::BindableActionMap::PW_SPEED_MODIFIER);
+		const float speed = speedModifier ? 2.0f : 1.0f;
 
 		if (pitchModifier)
 		{

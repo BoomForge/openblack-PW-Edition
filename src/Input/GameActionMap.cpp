@@ -84,6 +84,11 @@ GameActionMap::GameActionMap()
 		_keyboardBindings.insert_or_assign(SDL_SCANCODE_Q, BindableActionMap::TILT_UP);
 		_keyboardBindings.insert_or_assign(SDL_SCANCODE_E, BindableActionMap::TILT_DOWN);
 		_keyboardBindings.insert_or_assign(SDL_SCANCODE_F10, BindableActionMap::SHOW_VILLAGER_DETAILS);
+		_keyboardBindings.erase(SDL_SCANCODE_LCTRL);
+		_keyboardBindings.erase(SDL_SCANCODE_RCTRL);
+		_keyboardBindings.erase(SDL_SCANCODE_LSHIFT);
+		_keyboardBindings.erase(SDL_SCANCODE_RSHIFT);
+		// Modifier state is read directly in GetBindable, not latched by keyboard events.
 		// Ctrl is now a pitch modifier, so move the conflicting save shortcut.
 		_keyboardModBindings.erase(SDL_SCANCODE_S);
 		_keyboardModBindings.emplace(SDL_SCANCODE_K,
@@ -93,7 +98,21 @@ GameActionMap::GameActionMap()
 
 bool GameActionMap::GetBindable(BindableActionMap action) const
 {
-	return (static_cast<uint64_t>(_bindableMap) & static_cast<uint64_t>(action)) != 0;
+	uint64_t active = static_cast<uint64_t>(_bindableMap);
+	if (PWModernCamera())
+	{
+		const auto* keys = SDL_GetKeyboardState(nullptr);
+		if (SDL_GetKeyboardFocus() != nullptr && keys != nullptr)
+		{
+			if (keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL])
+				active |= static_cast<uint64_t>(BindableActionMap::PW_PITCH_MODIFIER);
+			if (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT])
+				active |= static_cast<uint64_t>(BindableActionMap::PW_SPEED_MODIFIER);
+		}
+		active &= ~(static_cast<uint64_t>(BindableActionMap::ROTATE_ON) |
+		            static_cast<uint64_t>(BindableActionMap::ZOOM_ON));
+	}
+	return (active & static_cast<uint64_t>(action)) != 0;
 }
 
 bool GameActionMap::GetUnbindable(UnbindableActionMap action) const
