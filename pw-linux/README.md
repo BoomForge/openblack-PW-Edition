@@ -66,3 +66,6 @@ Terrain menu: Texture repeats per block (1 = original scale; 4 = four repeats pe
 
 ### Individual terrain mapping
 Assets > Asset Textures > Active terrain layers > select a layer > Texture mapping. Use global scale, Custom repeats (absolute, not a multiplier), Original mapping (one image per original block, clamp), or Single image across island (one image over the whole island extent). The last two ignore global repeats and use linear base-level clamp sampling. Changes are saved immediately to texture-overrides/terrain/<LND basename>/layer-tiling.cfg, independent of graphics presets and PNG imports. No new terrain geometry or material textures.
+
+### Original comparison
+Top-bar Show Original / Show Remastered switches rendering between retained original geometry/textures/terrain mapping and current PW assets/presentation. It is session-only and does not edit saved visual settings or override files. Use Capture at the same camera position in each mode for matched comparison images; moving entities/time may change between captures. Original mode is the OpenBlack original-data baseline, not the original Lionhead executable. No simultaneous split-screen rendering yet.

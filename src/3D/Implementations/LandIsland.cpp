@@ -132,9 +132,10 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
 	}
 	const auto materialArrayMem = std::span(reinterpret_cast<const uint8_t*>(rgba5TextureData.data()),
 	                                        rgba5TextureData.size() * sizeof(rgba5TextureData[0]));
-	_materialArray = renderer.CreateTexture2d("LandIslandMaterialArray", materialArrayMem,
+	_materialArray.reset();
+	_pwOriginalMaterialArray = renderer.CreateTexture2d("LandIslandMaterialArray", materialArrayMem,
 	                                          glm::u16vec2(lnd::LNDMaterial::k_Width, lnd::LNDMaterial::k_Height),
-	                                          materialCount, TextureFormat::BGR5A1, Wrapping::Repeat, Filter::Linear);
+	                                          materialCount, TextureFormat::BGR5A1, Wrapping::ClampEdge, Filter::Linear);
 
     // Keep original disk-derived pixels for reversible live terrain edits.
     _pwOriginalLayers=std::move(rgba5TextureData);
@@ -154,6 +155,7 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
     {
         SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW landscape overrides unavailable: {}",ex.what());
     }
+    if(!_materialArray&&!_pwOriginalMaterialArray) throw std::runtime_error("Unable to allocate terrain material array");
     const auto bumpMapResolution = glm::u16vec2(lnd::LNDBumpMap::k_Width, lnd::LNDBumpMap::k_Height);
 
 	// read noise map into Texture2D
@@ -330,9 +332,9 @@ pw::Image LandIsland::PWLayerImage(unsigned layer,bool original) const
         std::string error;
         if(!pw::ReadPNG(PWLayerPath(layer),image,error)||!pw::ValidTerrainDimensions(image.width,image.height))
             throw std::runtime_error("Saved terrain PNG unavailable; reload or restore it");
-        return image.width==_materialArray->resolution.x?image:pw::ResizeRGBA(image,_materialArray->resolution.x);
+        return image.width==GetAlbedoArray().resolution.x?image:pw::ResizeRGBA(image,GetAlbedoArray().resolution.x);
     }
-    return pw::ExpandTerrain(_pwOriginalLayers.data()+size_t(layer)*w*h,w,h,original?w:_materialArray->resolution.x);
+    return pw::ExpandTerrain(_pwOriginalLayers.data()+size_t(layer)*w*h,w,h,original?w:GetAlbedoArray().resolution.x);
 }
 graphics::Texture2dUniquePtr LandIsland::BuildPWArray(unsigned layer,const pw::Image* replacement,bool skip,std::vector<bool>& applied) const
 {

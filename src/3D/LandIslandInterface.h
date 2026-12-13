@@ -52,6 +52,7 @@ public:
 	[[nodiscard]] virtual const std::vector<lnd::LNDCountry>& GetCountries() const = 0;
 
 	[[nodiscard]] virtual const graphics::Texture2d& GetAlbedoArray() const = 0;
+	[[nodiscard]] virtual const graphics::Texture2d& GetOriginalAlbedoArray() const { return GetAlbedoArray(); }
 	// Optional editor capability. Legacy terrain implementations and test doubles
 	// need not support texture editing; only loaded editable landscapes opt in.
 	[[nodiscard]] virtual unsigned PWLayerCount() const { return 0; }

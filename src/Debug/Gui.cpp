@@ -592,6 +592,10 @@ bool Gui::ShowMenu() noexcept
 			}
 		}
 
+		auto& comparison=Locator::config::value().pwOriginalComparison;
+		if(ImGui::SmallButton(comparison?"Show Remastered":"Show Original")) comparison=!comparison;
+		if(ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle original assets and legacy lighting for matched screenshots. Your edits and settings are preserved.");
+		if(comparison) {ImGui::SameLine();ImGui::TextUnformatted("[Original view]");}
 		if (ImGui::MenuItem("Quit", "Esc"))
 		{
 			return true;

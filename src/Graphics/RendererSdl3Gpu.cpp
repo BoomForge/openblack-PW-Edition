@@ -820,7 +820,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	}
 	const bool capture = _screenshotPath.has_value();
 	auto* output=capture?screenshotTexture.get():swapchainTexture;
-	const auto& config=Locator::config::value();
+	const auto config=PWRenderConfig(Locator::config::value());
 	const float ao=_depthSampleable?std::clamp(config.pwContactAO,0.0f,1.0f):0.0f;
 	const float dof=_depthSampleable?std::clamp(config.pwDistanceDOF,0.0f,1.0f):0.0f;
 	const float haze=_depthSampleable?std::clamp(config.pwHaze,0.0f,1.0f):0.0f;
@@ -1062,8 +1062,8 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			const auto alpha = textures.Handle(ocean.GetAlphaTexture());
 			const auto& reflection = ocean.GetReflectionFramebuffer();
 			const std::array<SDL_GPUTextureSamplerBinding, 3> bindings {{
-			    {toSdl(diffuse->Active().handle), toSdl(diffuse->Active().samplerHandle)},
-			    {toSdl(alpha->Active().handle), toSdl(alpha->Active().samplerHandle)},
+			    {toSdl((Locator::config::value().pwOriginalComparison?*diffuse:diffuse->Active()).handle), toSdl((Locator::config::value().pwOriginalComparison?*diffuse:diffuse->Active()).samplerHandle)},
+			    {toSdl((Locator::config::value().pwOriginalComparison?*alpha:alpha->Active()).handle), toSdl((Locator::config::value().pwOriginalComparison?*alpha:alpha->Active()).samplerHandle)},
 			    {toSdl(reflection.colorAttachment), toSdl(reflection.colorSampler)},
 			}};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
@@ -1087,29 +1087,31 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 		{
 			const auto& island = Locator::terrainSystem::value();
 			const auto smallBump = textures.Handle(LandIslandInterface::k_SmallBumpTextureId);
-			const auto& albedo = island.GetAlbedoArray();
+			const auto materialConfig=PWRenderConfig(Locator::config::value());
+			const bool original=materialConfig.pwOriginalComparison;
+			const auto& albedo = original?island.GetOriginalAlbedoArray():island.GetAlbedoArray();
+			const auto& smallBumpTexture=original?*smallBump:smallBump->Active();
 			const auto& bump = island.GetBump();
 			const auto& footprint = island.GetFootprintFramebuffer();
 			const auto& terrainHeight=island.GetHeightMap();
 			const std::array<SDL_GPUTextureSamplerBinding, 5> bindings {{
 			    {toSdl(albedo.handle), toSdl(albedo.samplerHandle)},
 			    {toSdl(bump.handle), toSdl(bump.samplerHandle)},
-			    {toSdl(smallBump->Active().handle), toSdl(smallBump->Active().samplerHandle)},
+			    {toSdl(smallBumpTexture.handle), toSdl(smallBumpTexture.samplerHandle)},
 			    {toSdl(footprint.colorAttachment), toSdl(footprint.colorSampler)},
 			    // Heightmap sampler is clamp-to-edge, linear, base level (legacy unique mapping).
 			    {toSdl(albedo.handle), toSdl(terrainHeight.samplerHandle)},
 			}};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 			const std::array<glm::mat4, 2> cameraData {view, viewProj};
-			const float softness=std::clamp(Locator::config::value().pwTerrainSoftness,0.0f,1.0f);
-			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness)*Locator::config::value().pwTerrainBumpAmount,
-			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness)*Locator::config::value().pwTerrainDetailAmount, shadow?0.0f:Locator::config::value().pwTerrainLight};
+			const float softness=std::clamp(materialConfig.pwTerrainSoftness,0.0f,1.0f);
+			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness)*materialConfig.pwTerrainBumpAmount,
+			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness)*materialConfig.pwTerrainDetailAmount, shadow?0.0f:materialConfig.pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
-			const auto& materialConfig=Locator::config::value();
 			std::array<glm::vec4,68> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0},
 			    {std::clamp(materialConfig.pwTerrainTextureScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainBumpScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainDetailScale,1.0f,64.0f),0.0f}}};
 			for(unsigned slot=0;slot<256;++slot)
-				terrainSettings[4+slot/4][slot%4]=island.PWLayerTiling(slot);
+				terrainSettings[4+slot/4][slot%4]=original?pw::kTerrainOriginal:island.PWLayerTiling(slot);
 			SDL_PushGPUFragmentUniformData(commandBuffer,0,terrainSettings.data(),sizeof(terrainSettings));
 			const SDL_GPUTextureSamplerBinding terrainHeightBinding{toSdl(terrainHeight.handle),toSdl(terrainHeight.samplerHandle)};
 			SDL_BindGPUVertexSamplers(renderPass,0,&terrainHeightBinding,1);
@@ -1162,7 +1164,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			DrawMeshPrimitives(commandBuffer,renderPass,*mesh,meshPipelines,count,std::numeric_limits<uint8_t>::max(),false,reduced,shadow,camera.GetOrigin(Camera::Interpolation::Current));
 		};
 		const graphics::L3DSubMesh* lodPart=nullptr;
-		if(mesh->IsPWCompleteModel()) for(const auto& part:mesh->GetSubMeshes()) if(part->HasReducedLOD()) {lodPart=part.get();break;}
+		if(!Locator::config::value().pwOriginalComparison&&mesh->IsPWCompleteModel()) for(const auto& part:mesh->GetSubMeshes()) if(part->HasReducedLOD()) {lodPart=part.get();break;}
 		if(!lodPart){submit(0,instances.count,false);return;}
 		const auto cameraPosition=glm::vec3(glm::inverse(view)[3]);
 		const auto bounds=lodPart->PWBounds();
@@ -1472,6 +1474,9 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
                                          uint32_t instanceCount, uint8_t subMeshIndex, bool drawAll, bool reduced, bool shadow, glm::vec3 eye) const
 {
 	const auto& textures = Locator::resources::value().GetTextures();
+	const auto config=PWRenderConfig(Locator::config::value());
+	const bool original=config.pwOriginalComparison;
+	const bool complete=!original&&mesh.IsPWCompleteModel();
 	for (size_t index = 0; const auto& subMesh : mesh.GetSubMeshes())
 	{
 		const auto currentIndex = index++;
@@ -1479,17 +1484,17 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 		{
 			continue;
 		}
-		if (mesh.IsPWCompleteModel() && !subMesh->HasPWGeometry()) continue;
-		if (!mesh.IsPWCompleteModel() && !drawAll && !subMesh->DrawInWorld())
+		if (complete && !subMesh->HasPWGeometry()) continue;
+		if (!complete && !drawAll && !(original?subMesh->DrawOriginalInWorld():subMesh->DrawInWorld()))
 		{
 			continue;
 		}
-		const auto& geometry = subMesh->GetMesh();
+		const auto& geometry = original?subMesh->OriginalMesh():subMesh->GetMesh();
 		const SDL_GPUBufferBinding vertices {toSdl(geometry.GetVertexBuffer().handle), 0};
-		const SDL_GPUBufferBinding indices {toSdl(subMesh->IndexForLOD(reduced).handle), 0};
+		const SDL_GPUBufferBinding indices {toSdl((original?geometry.GetIndexBuffer():subMesh->IndexForLOD(reduced)).handle), 0};
 		SDL_BindGPUVertexBuffers(renderPass, 0, &vertices, 1);
 		SDL_BindGPUIndexBuffer(renderPass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-		for (const auto& primitive : subMesh->PrimitivesForLOD(reduced))
+		for (const auto& primitive : (original?subMesh->OriginalPrimitives():subMesh->PrimitivesForLOD(reduced)))
 		{
 			const bool cutout=primitive.alphaTest||primitive.thresholdAlpha;
 			if(shadow&&(primitive.blend==L3DSubMesh::Primitive::BlendMode::Additive||
@@ -1501,9 +1506,9 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			}
 			else if (textures.Contains(primitive.skinID))
 			{
-				texture = &textures.Handle(primitive.skinID)->Active();
+				const auto source=textures.Handle(primitive.skinID);
+				texture = original?&*source:&source->Active();
 			}
-			const auto& config=Locator::config::value();
 			const bool pbr=!shadow&&config.pwPBR&&primitive.blend!=L3DSubMesh::Primitive::BlendMode::Additive;
 			const bool hasMap=pbr&&texture->pwMaterial;
 			const auto* material=hasMap?texture->pwMaterial.get():_whiteTexture.get();
@@ -1514,8 +1519,8 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			const float threshold=primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f;
 			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType(),
 			                          shadow&&cutout?std::max(0.25f,threshold):threshold,
-			                          shadow?0.0f:Locator::config::value().pwSoftLighting,
-			                          shadow?0.0f:Locator::config::value().pwSurfaceRelief};
+			                          shadow?0.0f:config.pwSoftLighting,
+			                          shadow?0.0f:config.pwSurfaceRelief};
 			const std::array<glm::vec4,3> materialSettings{{skyAlpha,{eye,pbr?std::clamp(config.pwPBRStrength,0.0f,1.0f):0.0f},{hasMap?1.0f:0.0f,std::clamp(config.pwPBRSpecular,0.0f,1.0f),cutout?1.0f:0.0f,0.0f}}};
 			SDL_PushGPUFragmentUniformData(commandBuffer,0,materialSettings.data(),sizeof(materialSettings));
 			const auto pipelineIndex = shadow?size_t(1):static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);

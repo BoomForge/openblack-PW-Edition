@@ -50,7 +50,8 @@ public:
 	[[nodiscard]] const std::vector<LandBlock>& GetBlocks() const override { return _landBlocks; }
 	[[nodiscard]] const std::vector<lnd::LNDCountry>& GetCountries() const override { return _countries; }
 
-	[[nodiscard]] const graphics::Texture2d& GetAlbedoArray() const override { return *_materialArray; }
+	[[nodiscard]] const graphics::Texture2d& GetAlbedoArray() const override { return _materialArray?*_materialArray:*_pwOriginalMaterialArray; }
+	[[nodiscard]] const graphics::Texture2d& GetOriginalAlbedoArray() const override { return _pwOriginalMaterialArray?*_pwOriginalMaterialArray:GetAlbedoArray(); }
     [[nodiscard]] unsigned PWLayerCount() const override;
     [[nodiscard]] const std::string& PWLandscapeName() const override { return _pwLandscape; }
     [[nodiscard]] pw::Image PWLayerImage(unsigned layer,bool original) const override;
@@ -71,6 +72,7 @@ public:
 
 private:
 	graphics::Texture2dUniquePtr _materialArray;
+	graphics::Texture2dUniquePtr _pwOriginalMaterialArray;
     std::vector<uint16_t> _pwOriginalLayers;
     std::vector<bool> _pwAppliedLayers;
     std::string _pwLandscape;

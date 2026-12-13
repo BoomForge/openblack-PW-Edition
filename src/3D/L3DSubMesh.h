@@ -60,6 +60,8 @@ public:
 	[[nodiscard]] openblack::l3d::L3DSubmeshHeader::Flags GetFlags() const { return _flags; }
 	[[nodiscard]] bool IsPhysics() const { return _flags.isPhysics; }
 	[[nodiscard]] graphics::Mesh& GetMesh() const;
+	[[nodiscard]] graphics::Mesh& OriginalMesh() const { return *_mesh; }
+	[[nodiscard]] bool DrawOriginalInWorld() const { return pw::DrawWorldPart(_flags.isPhysics,_flags.status,_flags.lodMask,false); }
 	[[nodiscard]] const AxisAlignedBoundingBox& GetBoundingBox() const { return _boundingBox; }
 	[[nodiscard]] const std::vector<Primitive>& GetPrimitives() const { return _pwMesh ? _pwPrimitives : _primitives; }
 	[[nodiscard]] const std::vector<Primitive>& OriginalPrimitives() const { return _primitives; }

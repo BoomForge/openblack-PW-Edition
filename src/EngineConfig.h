@@ -57,6 +57,7 @@ struct EngineConfig
 	float bumpMapStrength {1.0f};
 	float smallBumpMapStrength {1.0f};
 	// PW presentation controls; Classic disables the optional full-screen pass.
+	bool pwOriginalComparison {false}; // Session-only render selection; never saved.
 	bool pwPostAA {true};
 	float pwContactAO {0.45f};
 	float pwSoftLighting {0.75f};
@@ -109,4 +110,21 @@ struct EngineConfig
 
 	uint32_t numFramesToSimulate {0};
 };
+// Use a render-only copy so Original never overwrites the selected preset,
+// saved Custom settings, terrain mapping, or asset overrides.
+inline EngineConfig PWRenderConfig(const EngineConfig& live)
+{
+    auto effective=live;
+    if(!live.pwOriginalComparison) return effective;
+    effective.pwPostAA=false;
+    effective.pwContactAO=0;effective.pwWideAO=false;effective.pwSoftLighting=0;
+    effective.pwHaze=0;effective.pwColorGrade=0;effective.pwGlow=0;
+    effective.pwHDR=false;effective.pwExposure=0;effective.pwSurfaceRelief=0;effective.pwPBR=false;
+    effective.pwTerrainLight=0;effective.pwTerrainNormalSmooth=0;effective.pwTerrainSoftness=0;
+    effective.pwTerrainTextureScale=1;effective.pwTerrainBumpScale=1;effective.pwTerrainDetailScale=10;
+    effective.pwTerrainBumpAmount=1;effective.pwTerrainDetailAmount=1;
+    effective.pwSaturation=0;effective.pwTemperature=0;effective.pwVignette=0;effective.pwDistanceDOF=0;
+    effective.pwContrast=0;effective.pwShadowQuality=0;effective.pwShadowDebug=false;
+    return effective;
+}
 } // namespace openblack
