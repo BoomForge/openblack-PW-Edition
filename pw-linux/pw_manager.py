@@ -76,9 +76,11 @@ def copy_missing(source, dest):
 def register():
     exe = Path.home() / ".local/bin/bw-pw-editor"
     atomic_text(exe, '#!/bin/bash\nset -e\nexec python3 "$HOME/.local/share/bw-pw/editor/current/pw_manager.py" launch "$@"\n', 0o755)
+    icon = Path.home() / ".local/share/icons/hicolor/scalable/apps/bw-pw-editor.svg"
+    atomic_text(icon, '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="4" y="4" width="120" height="120" rx="24" fill="#16161b" stroke="#888" stroke-width="4"/><path d="M64 12H100Q116 12 116 28V100Q116 116 100 116H64Z" fill="#f4f2e9"/><text x="36" y="80" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="43" fill="#f4f2e9">P</text><text x="89" y="80" text-anchor="middle" font-family="sans-serif" font-weight="bold" font-size="43" fill="#16161b">W</text><path d="M24 96H104" stroke="#8868cc" stroke-width="5" stroke-linecap="round"/></svg>\n')
     desktop = Path.home() / ".local/share/applications/bw-pw-editor.desktop"
     escaped = str(exe).replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace(chr(96), "\\" + chr(96)).replace("%", "%%")
-    atomic_text(desktop, '[Desktop Entry]\nType=Application\nName=Black & White - PW Editor\nComment=Pixelwolf OpenBlack editor preview\nExec="' + escaped + '"\nIcon=applications-games\nTerminal=false\nCategories=Game;Development;\nStartupNotify=true\n')
+    atomic_text(desktop, '[Desktop Entry]\nType=Application\nName=Black & White - PW Editor\nComment=Pixelwolf OpenBlack editor preview\nExec="' + escaped + '"\nIcon=bw-pw-editor\nKeywords=Black;White;Pixelwolf;PW;OpenBlack;Editor;\nTerminal=false\nCategories=Game;Development;\nStartupNotify=true\n')
 
 def check_runtime(source):
     engine = source / "runtime/bin/openblack"

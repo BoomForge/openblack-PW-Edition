@@ -51,6 +51,8 @@ class ManagerTest(unittest.TestCase):
                 self.assertEqual(m.info(m.CURRENT)["build"], 2)
                 self.assertEqual(texture.read_bytes(), b"keep")
                 self.assertTrue((home/".local/share/applications/bw-pw-editor.desktop").is_file())
+                self.assertTrue((home/".local/share/icons/hicolor/scalable/apps/bw-pw-editor.svg").is_file())
+                self.assertIn("Icon=bw-pw-editor", (home/".local/share/applications/bw-pw-editor.desktop").read_text())
                 m.rollback()
                 self.assertEqual(m.info(m.CURRENT)["build"], 1)
                 self.assertEqual(texture.read_bytes(), b"keep")
