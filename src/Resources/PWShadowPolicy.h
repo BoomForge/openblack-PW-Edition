@@ -8,6 +8,14 @@ constexpr unsigned ShadowMapSize(int quality) noexcept {
 constexpr float ShadowBias(float radius,unsigned size,float depthRange) noexcept {
     return size&&depthRange>0 ? std::max(0.45f,1.2f*radius/float(size))/depthRange : 0.0f;
 }
+// Gradients are in normalized light depth per unit shadow UV, not per texel.
+// Limit to a surface slope of six world units per lateral world unit.
+constexpr float ShadowGradientLimit(float radius,float depthRange) noexcept {
+    return depthRange>0 ? 12.0f*radius/depthRange : 0.0f;
+}
+constexpr float ShadowFallbackBias(float radius,unsigned size,float depthRange,float softness) noexcept {
+    return size&&depthRange>0 ? (2.0f*radius/float(size))*std::clamp(softness,0.5f,3.0f)*2.0f/depthRange : 0.0f;
+}
 constexpr float ShadowDayStrength(float sky) noexcept {
     return std::clamp((sky-0.25f)/1.75f,0.0f,1.0f);
 }

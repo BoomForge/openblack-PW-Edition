@@ -8,4 +8,9 @@ static_assert(pw::ShadowBias(220,512,1200)>0);
 static_assert(pw::ShadowBias(220,512,1200)>pw::ShadowBias(220,2048,1200));
 static_assert(pw::ShadowDayStrength(0)==0);
 static_assert(pw::ShadowDayStrength(2)==1);
+static_assert(pw::ShadowGradientLimit(220,1200)>0);
+static_assert(pw::ShadowGradientLimit(220,0)==0);
+static_assert(pw::ShadowFallbackBias(220,512,1200,2)>pw::ShadowFallbackBias(220,1024,1200,2));
+static_assert(pw::ShadowFallbackBias(220,512,1200,3)>pw::ShadowFallbackBias(220,512,1200,1));
+static_assert(pw::ShadowFallbackBias(220,0,1200,2)==0);
 int main(){}

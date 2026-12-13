@@ -9,7 +9,7 @@ struct PostSettings {
     float4 worldY; // inverse view row 1
     float4 coast; // projection X/Y, coastal protection enabled, water visible
     float4 shadowInfo; // strength, inverse shadow size, reversed depth bias, softness
-    float4 look; // contrast, high-quality PCF, spare, spare
+    float4 look; // contrast, high-quality PCF, max receiver gradient, fallback bias
     float4 viewCol0,viewCol1,viewCol2,viewCol3;
     float4 lightCol0,lightCol1,lightCol2,lightCol3;
 }
@@ -54,35 +54,46 @@ float coastalWeight(float2 uv,float z)
     // Ocean is at y=0. Suppress the mixed transparent shoreline and submerged surfaces.
     return smoothstep(0.7,5.0,y);
 }
-float shadowCompare(float2 uv,float z)
-{
-    // Reversed Z: a larger stored value is a nearer caster.
-    float caster=shadowDepth.SampleLevel(uv,0).r;
-    return caster>z+settings.shadowInfo.z?1.0:0.0;
-}
-float directionalShadow(float2 uv,float z)
+// Receiver-plane depth bias: the shadow map stores depths at texel
+// centres, not at the receiver's sub-texel position. On slopes every
+// PCF tap needs its own plane-corrected receiver depth.
+float3 shadowPosition(float2 uv,float z)
 {
     float2 ndc=float2(uv.x*2.0-1.0,1.0-uv.y*2.0);
     float3 p=float3(ndc.x*z/settings.coast.x,ndc.y*z/settings.coast.y,z);
     float4 world=settings.viewCol0*p.x+settings.viewCol1*p.y+settings.viewCol2*p.z+settings.viewCol3;
     float4 clip=settings.lightCol0*world.x+settings.lightCol1*world.y+settings.lightCol2*world.z+settings.lightCol3*world.w;
     float3 light=clip.xyz/max(clip.w,0.00001);
-    float2 at=float2(light.x*0.5+0.5,0.5-light.y*0.5);
+    return float3(light.x*0.5+0.5,0.5-light.y*0.5,light.z);
+}
+float shadowCompare(float2 uv,float3 receiver,float2 slope,float bias)
+{
+    // The depth sampler is nearest/clamped. Compare at the actual texel centre.
+    float texel=settings.shadowInfo.y;
+    float2 tap=(floor(uv/texel)+0.5)*texel;
+    if(any(tap<0.0)||any(tap>1.0)) return 0.0;
+    float planeDepth=receiver.z+dot(slope,tap-receiver.xy);
+    float caster=shadowDepth.SampleLevel(tap,0).r;
+    return caster>planeDepth+bias?1.0:0.0;
+}
+float directionalShadow(float3 receiver,float2 slope,float bias)
+{
+    float2 at=receiver.xy;
     float edge=min(min(at.x,at.y),min(1.0-at.x,1.0-at.y));
-    if(edge<=0.0||light.z<=0.0||light.z>=1.0) return 0.0;
+    if(edge<=0.0||receiver.z<=0.0||receiver.z>=1.0) return 0.0;
     float radius=settings.shadowInfo.y*settings.shadowInfo.w;
-    float sum=shadowCompare(at,light.z);
-    sum+=shadowCompare(at+float2(radius,0),light.z);
-    sum+=shadowCompare(at-float2(radius,0),light.z);
-    sum+=shadowCompare(at+float2(0,radius),light.z);
-    sum+=shadowCompare(at-float2(0,radius),light.z);
+    float sum=shadowCompare(at,receiver,slope,bias);
+    sum+=shadowCompare(at+float2(radius,0),receiver,slope,bias);
+    sum+=shadowCompare(at-float2(radius,0),receiver,slope,bias);
+    sum+=shadowCompare(at+float2(0,radius),receiver,slope,bias);
+    sum+=shadowCompare(at-float2(0,radius),receiver,slope,bias);
     float count=5.0;
     if(settings.look.y>0.5)
     {
-        sum+=shadowCompare(at+float2(radius,radius),light.z);
-        sum+=shadowCompare(at+float2(-radius,radius),light.z);
-        sum+=shadowCompare(at+float2(radius,-radius),light.z);
-        sum+=shadowCompare(at-float2(radius,radius),light.z);
+        sum+=shadowCompare(at+float2(radius,radius),receiver,slope,bias);
+        sum+=shadowCompare(at+float2(-radius,radius),receiver,slope,bias);
+        sum+=shadowCompare(at+float2(radius,-radius),receiver,slope,bias);
+        sum+=shadowCompare(at-float2(radius,radius),receiver,slope,bias);
         count=9.0;
     }
     return (sum/count)*smoothstep(max(radius*2.0,0.005),0.13,edge);
@@ -180,6 +191,38 @@ float4 fragmentMain(VOut input) : SV_Target
             result=lerp(center,(lb<low||lb>high)?a:b,0.85);
         }
     }
+    // Derivatives must be evaluated in uniform control flow, before branching
+    // on per-pixel scene depth, so all lanes in the pixel quad participate.
+    float shadow=0.0;
+    if(settings.shadowInfo.x>0.001)
+    {
+        float raw=sceneDepth.SampleLevel(uv,0).r;
+        float z=viewDepth(raw);
+        float3 receiver=shadowPosition(uv,min(z,5000.0));
+        float3 dx=ddx(receiver),dy=ddy(receiver);
+        float depthJump=max(abs(ddx(z)),abs(ddy(z)));
+        float determinant=dx.x*dy.y-dx.y*dy.x;
+        float2 slope=float2(0.0,0.0);
+        float bias=settings.shadowInfo.z;
+        // At object silhouettes a 2x2 quad can span unrelated surfaces.
+        // Use a bounded conservative fallback there, not the cross-edge slope.
+        if(abs(determinant)>1e-10 && depthJump<max(3.0,z*0.06))
+        {
+            slope=float2(dx.z*dy.y-dy.z*dx.y,dx.x*dy.z-dy.x*dx.z)/determinant;
+            float limit=settings.look.z;
+            float2 clamped=clamp(slope,-limit,limit);
+            float residual=min(length(slope-clamped)*settings.shadowInfo.y*settings.shadowInfo.w,
+                               settings.look.w);
+            bias+=residual;
+            slope=clamped;
+        }
+        else
+        {
+            bias+=settings.look.w;
+        }
+        if(raw>0.000001&&z<5000.0)
+            shadow=directionalShadow(receiver,slope,bias)*coastalWeight(uv,z);
+    }
     if(settings.viewport.w>0.001||settings.atmosphere.x>0.001||settings.shadowInfo.x>0.001)
     {
         float raw=sceneDepth.SampleLevel(uv,0).r;
@@ -190,7 +233,7 @@ float4 fragmentMain(VOut input) : SV_Target
             if(z<5000.0)
             {
                 if(settings.shadowInfo.x>0.001)
-                    result*=1.0-settings.shadowInfo.x*directionalShadow(uv,z)*coastalWeight(uv,z);
+                    result*=1.0-settings.shadowInfo.x*shadow;
                 if(settings.viewport.w>0.001)
                     result*=1.0-settings.viewport.w*contactAO(uv,z)*coastalWeight(uv,z)*0.82*(1.0-smoothstep(300.0,1100.0,z));
                 if(settings.atmosphere.x>0.001)

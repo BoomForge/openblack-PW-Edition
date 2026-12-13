@@ -830,7 +830,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	const unsigned shadowSize=pw::ShadowMapSize(config.pwShadowQuality);
 	float shadowStrength=std::clamp(config.pwShadowStrength,0.0f,1.0f)*pw::ShadowDayStrength(sky);
 	glm::mat4 lightViewProjection(1.0f);
-	float shadowBias=0.0f;
+	float shadowBias=0.0f, shadowGradientLimit=0.0f, shadowFallbackBias=0.0f;
 	bool shadowReady=false;
 	bool hdr=config.pwHDR&&_hdrAvailable;
 	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
@@ -868,7 +868,9 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		lightCamera.SetOrigin(center+sun*distance).SetFocus(center).SetProjectionMatrix(
 		    glm::orthoLH_ZO(-radius,radius,-radius,radius,nearPlane,farPlane));
 		lightViewProjection=lightCamera.GetViewProjectionMatrix(Camera::Interpolation::Current);
-		shadowBias=pw::ShadowBias(radius,shadowSize,farPlane-nearPlane);
+		shadowBias=pw::ShadowBias(radius,shadowSize,farPlane-nearPlane)*std::clamp(config.pwShadowBiasScale,0.5f,4.0f);
+		shadowGradientLimit=pw::ShadowGradientLimit(radius,farPlane-nearPlane);
+		shadowFallbackBias=pw::ShadowFallbackBias(radius,shadowSize,farPlane-nearPlane,config.pwShadowSoftness);
 		DrawSceneDesc shadowDesc=mainDesc;
 		shadowDesc.camera=&lightCamera;
 		shadowDesc.viewId=RenderPass::Main;
@@ -916,7 +918,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		    {inverseView[0].y,inverseView[1].y,inverseView[2].y,inverseView[3].y},
 		    {proj[0][0],proj[1][1],config.pwCoastalAOProtection?1.0f:0.0f,mainDesc.drawWater?1.0f:0.0f},
 		    {shadowStrength,shadowReady?1.0f/float(shadowSize):0.0f,shadowBias,std::clamp(config.pwShadowSoftness,0.5f,3.0f)},
-		    {contrast,config.pwShadowQuality>=2?1.0f:0.0f,0.0f,0.0f},
+		    {contrast,config.pwShadowQuality>=2?1.0f:0.0f,shadowGradientLimit,shadowFallbackBias},
 		    inverseView[0],inverseView[1],inverseView[2],inverseView[3],
 		    lightViewProjection[0],lightViewProjection[1],lightViewProjection[2],lightViewProjection[3]
 		}};

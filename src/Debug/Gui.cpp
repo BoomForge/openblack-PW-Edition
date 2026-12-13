@@ -432,7 +432,7 @@ bool Gui::ShowMenu() noexcept
 				graphics.pwShadowQuality=ao>0?(wide?2:1):0;
 				graphics.pwShadowStrength=wide?0.72f:0.62f;
 				graphics.pwShadowRange=wide?280.0f:220.0f;
-				graphics.pwShadowSoftness=1.35f;
+				graphics.pwShadowSoftness=1.35f; graphics.pwShadowBiasScale=1.0f;
 			};
 			if (ImGui::MenuItem("Classic (no post effects)")) preset(false,0,0,0,0,0,0,false);
 			if (ImGui::MenuItem("Low (soft lighting + AA)")) preset(true,0,0.65f,0,0.25f,0,0.35f,false);
@@ -458,6 +458,7 @@ bool Gui::ShowMenu() noexcept
 			ImGui::SliderFloat("Shadow strength", &graphics.pwShadowStrength, 0.0f, 1.0f, "%.2f");
 			ImGui::SliderFloat("Shadow range", &graphics.pwShadowRange, 80.0f, 480.0f, "%.0f");
 			ImGui::SliderFloat("Shadow softness", &graphics.pwShadowSoftness, 0.5f, 3.0f, "%.2f");
+			ImGui::SliderFloat("Shadow bias", &graphics.pwShadowBiasScale, 0.5f, 4.0f, "%.2f");
 			ImGui::TextWrapped("Directional world shadows use a local shadow map. Low and Classic presets disable it.");
 			ImGui::SliderFloat("Automatic surface relief", &graphics.pwSurfaceRelief, 0.0f, 1.0f, "%.2f");
 			ImGui::SliderFloat("Terrain directional lighting", &graphics.pwTerrainLight, 0.0f, 1.0f, "%.2f");

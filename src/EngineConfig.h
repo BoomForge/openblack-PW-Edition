@@ -76,6 +76,7 @@ struct EngineConfig
 	float pwShadowStrength {0.62f};
 	float pwShadowRange {220.0f};
 	float pwShadowSoftness {1.35f};
+	float pwShadowBiasScale {1.0f};
 
 	float cameraXFov {70.0f};
 	float cameraNearClip {1.0f};
