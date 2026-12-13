@@ -83,6 +83,8 @@ jobs:
           /tmp/pw-visual-settings-test
           g++-14 -std=c++20 -Isrc pw-linux/test_terrain_tiling.cpp -o /tmp/pw-terrain-tiling-test
           /tmp/pw-terrain-tiling-test
+          g++-14 -std=c++17 -Isrc pw-linux/test_quit_policy.cpp -o /tmp/pw-quit-policy-test
+          /tmp/pw-quit-policy-test
       - name: Configure and restore dependencies
         run: |
           cmake --preset ninja-multi-vcpkg -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

@@ -58,6 +58,8 @@
 #include "Resources/PWAssetExport.h"
 #include "Parsers/InfoFile.h"
 #include "Profiler.h"
+#include "PWQuitConfirmation.h"
+#include "Windowing/WindowingInterface.h"
 #include "Resources/Loaders.h"
 #include "Resources/ResourcesInterface.h"
 #include "Serializer/FotFile.h"
@@ -198,7 +200,12 @@ bool Game::ProcessEvents(const SDL_Event& event) noexcept
 		switch (event.key.key)
 		{
 		case SDLK_ESCAPE:
-			return false;
+			if (pw::RequestQuitOnEscape(event.key.repeat) &&
+			    pw::ConfirmEditorQuit(reinterpret_cast<SDL_Window*>(window.GetHandle())))
+			{
+				return false;
+			}
+			break;
 		case SDLK_F:
 			window.SetDisplayMode(windowing::DisplayMode::Fullscreen);
 			break;
@@ -462,7 +469,7 @@ bool Game::Initialize() noexcept
 		// If gui captures this input, do not propagate
 		if (!Locator::debugGui::value().ProcessEvents(event))
 		{
-			config.running = this->ProcessEvents(event);
+			config.running = config.running && this->ProcessEvents(event);
 			if (const auto device = GetInputDevice(event))
 			{
 				SetInputDevice(*device);

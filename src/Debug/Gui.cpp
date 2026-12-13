@@ -48,6 +48,7 @@
 #include "MeshViewer.h"
 #include "PathFinding.h"
 #include "Profiler.h"
+#include "PWQuitConfirmation.h"
 #include "Resources/ResourcesInterface.h"
 #include "Temple.h"
 #include "TextureViewer.h"
@@ -596,8 +597,10 @@ bool Gui::ShowMenu() noexcept
 		if(ImGui::SmallButton(comparison?"Show Remastered":"Show Original")) comparison=!comparison;
 		if(ImGui::IsItemHovered()) ImGui::SetTooltip("Toggle original assets and legacy lighting for matched screenshots. Your edits and settings are preserved.");
 		if(comparison) {ImGui::SameLine();ImGui::TextUnformatted("[Original view]");}
-		if (ImGui::MenuItem("Quit", "Esc"))
+		if (ImGui::MenuItem("Quit", "Esc") &&
+		    pw::ConfirmEditorQuit(reinterpret_cast<SDL_Window*>(Locator::windowing::value().GetHandle())))
 		{
+			ImGui::EndMainMenuBar();
 			return true;
 		}
 
