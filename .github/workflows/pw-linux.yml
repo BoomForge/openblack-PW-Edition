@@ -11,6 +11,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     env:
       CC: gcc-14
       CXX: g++-14
@@ -43,7 +45,10 @@ jobs:
         run: |
           mkdir -p dist/BW-PW
           cmake --install cmake-build-presets/ninja-multi-vcpkg --config Release --prefix "$PWD/dist/BW-PW/runtime"
-          cp pw-linux/play.sh pw-linux/install-desktop.sh pw-linux/README.md HANDOFF.md dist/BW-PW/
+          cp pw-linux/play.sh pw-linux/install-desktop.sh pw-linux/pw_manager.py pw-linux/README.md HANDOFF.md dist/BW-PW/
+          printf '{"build":%s,"commit":"%s"}\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > dist/BW-PW/build-info.json
+          python3 -m py_compile pw-linux/pw_manager.py
+          python3 pw-linux/test_manager.py
           bash -n dist/BW-PW/play.sh dist/BW-PW/install-desktop.sh
           chmod +x dist/BW-PW/play.sh
           mkdir -p dist/BW-PW/texture-overrides/{meshes,terrain}
@@ -51,11 +56,23 @@ jobs:
           ldd dist/BW-PW/runtime/bin/openblack | tee dist/BW-PW/runtime-dependencies.txt
           if grep -q 'not found' dist/BW-PW/runtime-dependencies.txt; then exit 1; fi
           tar -C dist -czf dist/BW-PW-linux-x86_64.tar.gz BW-PW
+          bash pw-linux/make-installer.sh dist/BW-PW-linux-x86_64.tar.gz dist/PW-Editor-linux-x86_64.run
+          (cd dist && sha256sum BW-PW-linux-x86_64.tar.gz PW-Editor-linux-x86_64.run > SHA256SUMS)
       - uses: actions/upload-artifact@v4
         with:
           name: BW-PW-linux-x86_64
-          path: dist/BW-PW-linux-x86_64.tar.gz
+          path: |
+            dist/BW-PW-linux-x86_64.tar.gz
+            dist/PW-Editor-linux-x86_64.run
+            dist/SHA256SUMS
           if-no-files-found: error
+      - name: Publish tested preview release
+        if: github.ref == 'refs/heads/ci-tests/pw1-3'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="pw-editor-preview-$GITHUB_RUN_ID"
+          gh release create "$tag" dist/BW-PW-linux-x86_64.tar.gz dist/PW-Editor-linux-x86_64.run dist/SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "PW Editor preview $GITHUB_RUN_ID" --notes "Native Linux preview. Automated build and tests passed; owner gameplay acceptance pending. Original game data not included."
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

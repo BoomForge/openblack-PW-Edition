@@ -11,6 +11,8 @@
 #define LOCATOR_IMPLEMENTATIONS
 
 #include <cmath>
+#include <cstdlib>
+#include <fstream>
 
 #include <SDL3/SDL.h>
 #include <glm/gtc/type_ptr.hpp>
@@ -415,6 +417,32 @@ bool Gui::ShowMenu() noexcept
 			ImGui::SameLine();
 			ImGui::InputText("Screenshot", &_screenshotFilename);
 			ImGui::EndMenu();
+		}
+
+		if (const auto* request = std::getenv("PW_UPDATE_REQUEST"); request != nullptr)
+		{
+			if (ImGui::BeginMenu("Updates"))
+			{
+				const auto* build = std::getenv("PW_BUILD_LABEL");
+				ImGui::Text("Installed build: %s", build != nullptr ? build : "unknown");
+				const char* action = nullptr;
+				if (ImGui::MenuItem("Check and install updates (restart)"))
+					action = "update";
+				if (ImGui::MenuItem("Restore previous build (restart)"))
+					action = "rollback";
+				ImGui::EndMenu();
+				if (action != nullptr)
+				{
+					std::ofstream out(request, std::ios::trunc);
+					out << action << '\n';
+					out.close();
+					if (out)
+					{
+						ImGui::EndMainMenuBar();
+						return true;
+					}
+				}
+			}
 		}
 
 		if (ImGui::MenuItem("Quit", "Esc"))

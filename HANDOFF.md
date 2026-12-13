@@ -19,3 +19,6 @@ Verified preceding camera build c971b111db9280b6664639658c394cd1cf2f4079: dedica
 
 ## Owner camera feedback — 13 Dec 2026
 Owner reports Shift+W/S still pitches; remaining controls work as intended. Installed binary identity not independently verified. Removed legacy modifier reuse in modern mode: separate PW pitch and speed action bits, physical SDL key state and legacy modifier masking. New compile and Shift retest pending. User requests internal updater and proper installed editor next.
+
+## Managed preview packaging — 13 Dec 2026
+Added versioned editor runtime, stable desktop shim, persistent game/texture data, SHA-256 checked GitHub preview updater, in-app Updates menu, build identity and previous managed version rollback. Added package manager tests and self-extracting .run packaging, with dedicated CI-only prerelease publication. No independent signing yet; releases exclude original game data. First build, release and real update/rollback/menu testing pending; old unmanaged runtime retained during migration. Draft PR #1 remains unmerged. Next: verify CI and published release, install .run, check displayed build identity, test Shift+W/S/A/D, Ctrl+W/S, Q/E, MMB and texture overrides, then verify update from first managed build to subsequent build and rollback. PW4 follows baseline acceptance.
