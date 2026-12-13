@@ -1,0 +1,43 @@
+# PW Edition — Development roadmap
+Updated 14 December 2026. Authority for current release status: HANDOFF.md. Status vocabulary: Verified CI, Owner accepted, In progress, Blocked, Planned. A green build is not owner acceptance. Work in dependency order unless owner explicitly changes priorities. IDs below are new handoff tracking IDs, not a rewrite of historical PW/P milestone numbers.
+
+## R00 — Latest release acceptance and regression closure (NEXT; Verified CI, owner pending)
+Baseline build 49106745467, source 5b4f3d145ac340833c7e2f3b3ca72d6d4a66b717. Use exact installed version and record screenshots, settings, logs and observations.
+- [ ] Install/update using normal in-app flow; check installed ID; verify game path, palm override, PBR, saved settings, backups and application entry.
+- [ ] Active terrain layers: export known original and current layer; import recognisable valid square PNG, verify real ground changes immediately and adjacent layers remain intact; reload after external edit, restart, restore original. Invalid size/non-PNG must fail without changing working array. Check no-island behavior. Do not confuse Raw/S_TileLandscape with active LND array. Verify water and small bump raw edits independently.
+- [ ] Verify Gaussian-weighted shadow filtering at 512/1024/2048/4096, compare off/mask, check tree silhouettes, slopes and shoreline; terrain casts OFF remains default. Check DOF on/off, far-only focus, depth boundaries, sky, UI. Verify smoothed normals on adjacent land blocks; no geometry/collision changes.
+- [ ] Compare Classic/Performance/High/Cinematic and save/load Custom including DOF; restart and update preserve state. Camera controls and preview do not interfere. Test restore geometry vs shared texture separately, update rollback with backups. Record FPS, frame times, resolution, hardware, settings, scene (owner's 500 FPS is not a controlled benchmark).
+- [ ] Fix regressions with specific tests. Acceptance: owner confirms latest build behaves as intended or explicitly records deferred issues. Do not proceed until blocking problems resolved.
+
+## R01 — Reliable artist asset pipeline (Planned)
+Improve source/current model export clarity and actual active OBJ export, material bundle consistency, path selection and readable diagnostics, transactional texture/model changes, shared atlas warnings, batch workflow and undo/restore. Test TreePalm + buildings/rocks, changed topology and UV seams, MTL references, reload and restart. Document Blender axes, UVs, scale and material rules; include generated material export if useful. Investigate arbitrary material slots and local texture IDs, not silently remap ambiguous bindings. Acceptance: repeatable export/edit/import with unchanged originals and correct visuals. No rigging/collision claims.
+
+## R02 — Shadow and shoreline reliability (Planned)
+Reproduce coastal angular AO band with AO/shadow/water toggles; determine alpha/depth vs terrain boundary. Validate projection/reversed-Z math, sampling, texel bias and surface discontinuities; dedicated depth-only caster path with cutout alpha and correct terrain receiver. Repair terrain self-shadowing before enabling it; consider cascades and moving sun only after stability. Improve shadow smoothness without excess blur, acne or detached contacts. Acceptance: object shadows on sand/slopes, no visible repeating bands, no coastal halos, documented performance and fallback.
+
+## R03 — Procedural grass (Planned; next major visual feature)
+Deterministic terrain-aware scatter, grass-only material/slope/height filtering, exclude paths, buildings, water and steep cliffs; use low-poly instanced cards/tufts, distance/density budget, frustum culling, fade, optional animation and cheap lighting. No changes to original gameplay/collision. Controls Off/Low/High and density/range, saved in Custom. Acceptance: stable coverage, no obvious popping/overlap, grass off has no draw cost, measurable performance on lower-end configuration.
+
+## R04 — Vegetation motion and lighting (Planned)
+Wind with coherent gusts, separate trunk stability and leaf motion, optional foliage transmission, alpha-safe material and shadow matching, preserve remastered UVs and silhouettes. Keep deformation GPU-side and scalable. Acceptance: vegetation visibly alive, no swimming textures or mismatched shadow motion, disabled fallback.
+
+## R05 — Water and shoreline (Planned)
+Improve wave normals, Fresnel/reflection, shallow-water colour and smooth shoreline/foam; avoid costly mandatory refraction/reflection passes. Coordinate with R02. Acceptance: no hard coast seams, underwater/above-water transition, reflections stable, configurable cost.
+
+## R06 — Terrain materials and detail (Planned)
+Authored/generated terrain normal/roughness support, detail tiling and mip filtering with material blends, reduce stretched cliff textures via slope-aware/triplanar optional path, investigate render-only geometric smoothing/tessellation only after validating original collision/placement. Acceptance: smoother appearance without changing gameplay terrain heights or breaking LND import; configurable memory budget.
+
+## R07 — Atmosphere and sky (Planned)
+Sky/ambient environment lighting and colour continuity through time of day; optional height fog, sunlight shafts and low-resolution volumetric approximation with bounded samples. Evaluate true bloom/tonemapping and full linear-light path/IBL in staged work, not a rewrite. Acceptance: daylight/dusk/night consistency, no sky boundary halos, optional effects with cheap fallback.
+
+## R08 — Advanced asset support (Planned)
+Rig-aware import/export (evaluate glTF), embedded creature skin editing, animation/skeleton preservation, new material slots/IDs and optional collision/bounds regeneration with explicit gameplay validation. Upgrade LOD tiers or impostors only for measured need. Acceptance: original animations/collision unaffected by default and explicit reversible upgraded assets.
+
+## R09 — Performance and distribution hardening (Planned, continuous budgets)
+Repeatable benchmark matrix on owner GTX1660 and lower-end hardware or explicitly labelled proxy, CPU/GPU timing/memory and draw-call checks, settings persistence migration, independent release signing, installer/updater rollback, offline behavior, failure recovery, license attribution and cross-platform feasibility only if owner wants it. Preserve native Linux target. Audit CI and avoid redundant release work. Acceptance: reproducible data, fallback on unsupported features, no asset loss, all dedicated tests pass, owner acceptance before stable promotion. No fabricated target FPS.
+
+## R10 — Creative remaster and gameplay validation (Planned; content may proceed independently)
+Owner's art production: upgrade terrain/nature, then architecture, props, UI and creatures as desired. Track asset IDs and changes locally; never publish original assets in engine repo. Validate campaign/islands, interaction, quests, creatures, save/load and performance against legally obtained data. Establish distributable original-asset-free override pack only with rights confirmed. Acceptance: owner approves artistic direction and known gameplay scope; no claim of full parity without tests.
+
+## Update after EVERY step
+Update relevant checkboxes/status, dates, evidence and next dependency. Keep incomplete items unchecked. Any new task gets a stable ID, scope, acceptance criteria and status. Use AGENTS.md mandatory procedure; preserve HANDOFF historical entries. A docs-only commit does not establish new engine acceptance.
