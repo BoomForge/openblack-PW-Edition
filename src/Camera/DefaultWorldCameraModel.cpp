@@ -660,41 +660,64 @@ void DefaultWorldCameraModel::HandleActions(std::chrono::microseconds dt)
 		_rotateAroundDelta.x += distance;
 	}
 
-	if (actionSystem.GetAny(input::BindableActionMap::MOVE_FORWARDS, input::BindableActionMap::MOVE_BACKWARDS))
+	if (PWModernCamera())
 	{
-		const float distance = (actionSystem.Get(input::BindableActionMap::MOVE_FORWARDS) ? -1.0f : 1.0f) * dp;
-		// If ZOOM_ON is active, apply the movement as a zoom action.
-		if (actionSystem.Get(input::BindableActionMap::ZOOM_ON))
-		{
-			_rotateAroundDelta.z += distance;
-		}
-		// If ROTATE_ON is active, apply the movement as a tilt action.
-		// TODO(#710): fight will always be rotating
-		else if (actionSystem.Get(input::BindableActionMap::ROTATE_ON))
-		{
-			_rotateAroundDelta.x += distance;
-		}
-		// Otherwise, apply the movement normally.
-		else
-		{
-			_keyBoardMoveDelta.x += distance;
-		}
-	}
+		// Modifier state is evaluated every frame, so either key order works.
+		const auto forward = static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_FORWARDS)) -
+		                     static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_BACKWARDS));
+		const auto right = static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_RIGHT)) -
+		                   static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_LEFT));
+		const bool pitchModifier = actionSystem.Get(input::BindableActionMap::ZOOM_ON);
+		const float speed = actionSystem.Get(input::BindableActionMap::ROTATE_ON) ? 2.0f : 1.0f;
 
-	if (actionSystem.GetAny(input::BindableActionMap::MOVE_RIGHT, input::BindableActionMap::MOVE_LEFT))
-	{
-		const float distance = (actionSystem.Get(input::BindableActionMap::MOVE_RIGHT) ? -1.0f : 1.0f) * dp;
-		// If ZOOM_ON is active, apply the movement as a zoom action.
-		// If ROTATE_ON is active, apply the movement as a tilt action.
-		// TODO(#710): fight will always be rotating
-		if (actionSystem.GetAny(input::BindableActionMap::ZOOM_ON, input::BindableActionMap::ROTATE_ON))
+		if (pitchModifier)
 		{
-			_rotateAroundDelta.y += distance;
+			_rotateAroundDelta.x += forward * dp;
 		}
-		// Otherwise, apply the movement normally.
 		else
 		{
-			_keyBoardMoveDelta.y -= distance;
+			_keyBoardMoveDelta.x -= forward * dp * speed;
+		}
+		_keyBoardMoveDelta.y += right * dp * speed;
+	}
+	else
+	{
+		if (actionSystem.GetAny(input::BindableActionMap::MOVE_FORWARDS, input::BindableActionMap::MOVE_BACKWARDS))
+		{
+			const float distance = (actionSystem.Get(input::BindableActionMap::MOVE_FORWARDS) ? -1.0f : 1.0f) * dp;
+			// If ZOOM_ON is active, apply the movement as a zoom action.
+			if (actionSystem.Get(input::BindableActionMap::ZOOM_ON))
+			{
+				_rotateAroundDelta.z += distance;
+			}
+			// If ROTATE_ON is active, apply the movement as a tilt action.
+			// TODO(#710): fight will always be rotating
+			else if (actionSystem.Get(input::BindableActionMap::ROTATE_ON))
+			{
+				_rotateAroundDelta.x += distance;
+			}
+			// Otherwise, apply the movement normally.
+			else
+			{
+				_keyBoardMoveDelta.x += distance;
+			}
+		}
+
+		if (actionSystem.GetAny(input::BindableActionMap::MOVE_RIGHT, input::BindableActionMap::MOVE_LEFT))
+		{
+			const float distance = (actionSystem.Get(input::BindableActionMap::MOVE_RIGHT) ? -1.0f : 1.0f) * dp;
+			// If ZOOM_ON is active, apply the movement as a zoom action.
+			// If ROTATE_ON is active, apply the movement as a tilt action.
+			// TODO(#710): fight will always be rotating
+			if (actionSystem.GetAny(input::BindableActionMap::ZOOM_ON, input::BindableActionMap::ROTATE_ON))
+			{
+				_rotateAroundDelta.y += distance;
+			}
+			// Otherwise, apply the movement normally.
+			else
+			{
+				_keyBoardMoveDelta.y -= distance;
+			}
 		}
 	}
 

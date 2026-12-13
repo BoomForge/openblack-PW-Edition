@@ -84,6 +84,10 @@ GameActionMap::GameActionMap()
 		_keyboardBindings.insert_or_assign(SDL_SCANCODE_Q, BindableActionMap::TILT_UP);
 		_keyboardBindings.insert_or_assign(SDL_SCANCODE_E, BindableActionMap::TILT_DOWN);
 		_keyboardBindings.insert_or_assign(SDL_SCANCODE_F10, BindableActionMap::SHOW_VILLAGER_DETAILS);
+		// Ctrl is now a pitch modifier, so move the conflicting save shortcut.
+		_keyboardModBindings.erase(SDL_SCANCODE_S);
+		_keyboardModBindings.emplace(SDL_SCANCODE_K,
+		                             std::make_pair(static_cast<SDL_Keymod>(SDL_KMOD_CTRL), BindableActionMap::QUICK_SAVE));
 	}
 }
 
