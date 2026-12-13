@@ -4,6 +4,8 @@ struct VOut { float4 position : SV_Position; }
 struct PostSettings {
     float4 viewport; // inverse width, inverse height, AA enabled, AO strength
     float4 projection; // A, B, C, D of projection z/w
+    float4 atmosphere; // haze amount, haze distance, grade, highlight glow
+    float4 environment; // sky type, wide AO, spare, spare
 }
 [[vk::binding(0, 2)]] Sampler2D sceneColor;
 [[vk::binding(1, 2)]] Sampler2D sceneDepth;
@@ -24,18 +26,18 @@ float viewDepth(float raw)
     float denom=raw*settings.projection.z-settings.projection.x;
     return abs((settings.projection.y-raw*settings.projection.w)/(abs(denom)<0.000001?0.000001:denom));
 }
-float contactAO(float2 uv)
+float depthAt(float2 uv)
 {
-    float raw=sceneDepth.SampleLevel(uv,0).r;
-    if(raw<=0.000001) return 0;
-    float z=viewDepth(raw);
-    float range=clamp(z*0.045,0.8,7.0);
-    float radius=clamp(350.0/max(z,1.0),3.0,12.0);
-    // Estimate the tangent-plane depth gradient to avoid darkening flat slopes.
-    float zx=viewDepth(sceneDepth.SampleLevel(saturate(uv+float2(settings.viewport.x,0)),0).r)-z;
-    float zy=viewDepth(sceneDepth.SampleLevel(saturate(uv+float2(0,settings.viewport.y)),0).r)-z;
-    float slopeLimit=range*0.12;
-    float2 slope=clamp(float2(zx,zy),-slopeLimit,slopeLimit);
+    return viewDepth(sceneDepth.SampleLevel(saturate(uv),0).r);
+}
+// Choose the smoother side of a depth discontinuity when estimating the surface.
+float surfaceSlope(float before,float center,float after,float limit)
+{
+    float a=center-before,b=after-center;
+    return clamp(abs(a)<abs(b)?a:b,-limit,limit);
+}
+float aoRing(float2 uv,float z,float2 slope,float radius,float range)
+{
     const float2 dirs[8]={float2(1,0),float2(-1,0),float2(0,1),float2(0,-1),float2(0.707,0.707),float2(-0.707,0.707),float2(0.707,-0.707),float2(-0.707,-0.707)};
     float sum=0;
     for(int i=0;i<8;++i)
@@ -46,13 +48,49 @@ float contactAO(float2 uv)
         float d=sceneDepth.SampleLevel(at,0).r;
         if(d<=0.000001) continue;
         float neighbor=viewDepth(d);
-        float expected=z+dot(slope,offset);
-        float delta=expected-neighbor;
-        // Only nearby, closer occluders: reject distant silhouettes / sky.
-        float nearby=1.0-smoothstep(range*0.4,range,abs(z-neighbor));
-        sum+=smoothstep(range*0.035,range*0.25,delta)*nearby;
+        float delta=z+dot(slope,offset)-neighbor;
+        float nearby=1.0-smoothstep(range*0.35,range,abs(z-neighbor));
+        sum+=smoothstep(range*0.035,range*0.24,delta)*nearby;
     }
     return saturate(sum/8.0);
+}
+float contactAO(float2 uv,float z)
+{
+    float range=clamp(z*0.045,0.8,8.0);
+    float radius=clamp(420.0/max(z,1.0),3.0,14.0);
+    float2 px=settings.viewport.xy;
+    float2 slope=float2(
+        surfaceSlope(depthAt(uv-float2(px.x,0)),z,depthAt(uv+float2(px.x,0)),range*0.12),
+        surfaceSlope(depthAt(uv-float2(0,px.y)),z,depthAt(uv+float2(0,px.y)),range*0.12));
+    float ao=aoRing(uv,z,slope,radius,range);
+    if(settings.environment.y>0.5)
+        ao=lerp(ao,aoRing(uv,z,slope,radius*1.8,range*1.6),0.38);
+    return ao;
+}
+float3 atmosphericColor()
+{
+    // Follow the legacy sky's night/dusk/day interpolation.
+    float sky=clamp(settings.environment.x,0.0,2.0);
+    float3 night=float3(0.12,0.17,0.25);
+    float3 dusk=float3(0.63,0.45,0.34);
+    float3 day=float3(0.58,0.71,0.79);
+    return sky<1.0?lerp(night,dusk,sky):lerp(dusk,day,sky-1.0);
+}
+float3 highlight(float3 c)
+{
+    float weight=smoothstep(0.67,0.98,luminance(c));
+    return c*weight;
+}
+float3 grade(float3 c,float strength)
+{
+    // Gently lift deep shadows and compress the harshest highlights.
+    float l=luminance(c);
+    float lifted=l+0.085*(1.0-l)*(1.0-l)-0.035*l*l;
+    float3 graded=c+(lifted-l);
+    float warmth=smoothstep(0.28,0.92,l);
+    graded*=lerp(float3(0.98,1.0,1.035),float3(1.035,1.01,0.975),warmth);
+    graded=lerp(float3(lifted,lifted,lifted),graded,0.96);
+    return lerp(c,saturate(graded),strength);
 }
 [shader("fragment")]
 float4 fragmentMain(VOut input) : SV_Target
@@ -81,7 +119,34 @@ float4 fragmentMain(VOut input) : SV_Target
             result=lerp(center,(lb<low||lb>high)?a:b,0.85);
         }
     }
-    if(settings.viewport.w>0.001)
-        result*=1.0-settings.viewport.w*contactAO(uv)*0.65;
+    if(settings.viewport.w>0.001||settings.atmosphere.x>0.001)
+    {
+        float raw=sceneDepth.SampleLevel(uv,0).r;
+        if(raw>0.000001)
+        {
+            float z=viewDepth(raw);
+            // Skip the far sky dome, and fade AO out with distance.
+            if(z<5000.0)
+            {
+                if(settings.viewport.w>0.001)
+                    result*=1.0-settings.viewport.w*contactAO(uv,z)*0.82*(1.0-smoothstep(300.0,1100.0,z));
+                if(settings.atmosphere.x>0.001)
+                {
+                    float d=max(0.0,z-45.0)/max(50.0,settings.atmosphere.y);
+                    float haze=(1.0-exp2(-d*d))*settings.atmosphere.x;
+                    // Maintain the island's texture detail at close distances.
+                    result=lerp(result,atmosphericColor(),min(haze,0.72));
+                }
+            }
+        }
+    }
+    if(settings.atmosphere.w>0.001)
+    {
+        float2 px=settings.viewport.xy*3.0;
+        float3 glow=(highlight(colorAt(uv+float2(px.x,0)))+highlight(colorAt(uv-float2(px.x,0)))+
+                     highlight(colorAt(uv+float2(0,px.y)))+highlight(colorAt(uv-float2(0,px.y))))*0.25;
+        result+=glow*(1.0-result)*settings.atmosphere.w;
+    }
+    if(settings.atmosphere.z>0.001) result=grade(result,settings.atmosphere.z);
     return float4(saturate(result),1.0);
 }

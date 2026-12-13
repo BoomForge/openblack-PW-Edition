@@ -38,3 +38,6 @@ Edited static OBJ is now treated as the entire visual asset. Original submesh/LO
 
 ## Graphics preview
 Graphics menu: Classic bypasses post effects and restores legacy material lighting; Low enables edge AA and soft lighting; Balanced adds subtle depth-based contact AO. Adjust independently live; these preview settings are session-only. AO requires sampleable main depth, otherwise AA still works. Imported packed PNG textures get alpha-aware mipmaps for trilinear filtering (also in Classic); original compressed textures and terrain retain their previous filtering. Scene-only post pass leaves editor UI sharp. This is a first contact-AO approximation, not full deferred SSAO or shadow mapping.
+
+### Atmospheric presentation
+Balanced now adds mild distance haze, natural colour grading, highlight glow and terrain softness. Atmospheric enables stronger values and an optional wider AO sampling ring. All controls are independent; Classic disables the post pass and restores legacy lighting/bump strengths. Low avoids depth effects and glow. Haze is screen-depth-based, not volumetric, and follows the legacy sky time of day. Highlight glow is a small local approximation, not a full bloom chain. Settings remain session-only; profile GPU performance before choosing Atmospheric on older hardware.

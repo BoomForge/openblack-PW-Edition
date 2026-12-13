@@ -745,7 +745,10 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	auto* output=capture?screenshotTexture.get():swapchainTexture;
 	const auto& config=Locator::config::value();
 	const float ao=_depthSampleable?std::clamp(config.pwContactAO,0.0f,1.0f):0.0f;
-	bool post=_postPipeline&&!mainDesc.frameBuffer&&(config.pwPostAA||ao>0.001f)&&resolution.x<=65535&&resolution.y<=65535;
+	const float haze=_depthSampleable?std::clamp(config.pwHaze,0.0f,1.0f):0.0f;
+	const float grade=std::clamp(config.pwColorGrade,0.0f,1.0f);
+	const float glow=std::clamp(config.pwGlow,0.0f,1.0f);
+	bool post=_postPipeline&&!mainDesc.frameBuffer&&(config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f)&&resolution.x<=65535&&resolution.y<=65535;
 	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution))
 	{
 		_postScene=CreateFrameBuffer("PW scene color",glm::u16vec2(resolution),
@@ -777,9 +780,11 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		};
 		SDL_BindGPUFragmentSamplers(pass,0,bindings,2);
 		const auto& proj=drawDesc.camera->GetProjectionMatrix();
-		const std::array<glm::vec4,2> settings{{
+		const std::array<glm::vec4,4> settings{{
 		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
-		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]}
+		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
+		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
+		    {Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f,config.pwWideAO?1.0f:0.0f,0.0f,0.0f}
 		}};
 		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
 		DrawGeometry(pass,_postPipeline,*_spriteQuad);
@@ -951,8 +956,9 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			}};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 			const std::array<glm::mat4, 2> cameraData {view, viewProj};
-			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), desc.bumpMapStrength,
-			                            desc.smallBumpMapStrength, 0.0f};
+			const float softness=std::clamp(Locator::config::value().pwTerrainSoftness,0.0f,1.0f);
+			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), desc.bumpMapStrength*(1.0f-0.40f*softness),
+			                            desc.smallBumpMapStrength*(1.0f-0.75f*softness), 0.0f};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
 			SDL_PushGPUFragmentUniformData(commandBuffer, 0, &skyAndBump, sizeof(skyAndBump));
 			struct BlockData

@@ -58,8 +58,14 @@ struct EngineConfig
 	float smallBumpMapStrength {1.0f};
 	// PW presentation controls; Classic disables the optional full-screen pass.
 	bool pwPostAA {true};
-	float pwContactAO {0.35f};
-	float pwSoftLighting {0.65f};
+	float pwContactAO {0.45f};
+	float pwSoftLighting {0.75f};
+	float pwHaze {0.38f};
+	float pwHazeDistance {320.0f};
+	float pwColorGrade {0.35f};
+	float pwGlow {0.12f};
+	float pwTerrainSoftness {0.45f};
+	bool pwWideAO {false};
 
 	float cameraXFov {70.0f};
 	float cameraNearClip {1.0f};

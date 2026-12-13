@@ -422,14 +422,26 @@ bool Gui::ShowMenu() noexcept
 		if (ImGui::BeginMenu("Graphics"))
 		{
 			auto& graphics = Locator::config::value();
-			if (ImGui::MenuItem("Classic (no post effects)")) { graphics.pwPostAA=false; graphics.pwContactAO=0; graphics.pwSoftLighting=0; }
-			if (ImGui::MenuItem("Low (soft lighting + AA)")) { graphics.pwPostAA=true; graphics.pwContactAO=0; graphics.pwSoftLighting=0.65f; }
-			if (ImGui::MenuItem("Balanced (soft lighting + AO + AA)")) { graphics.pwPostAA=true; graphics.pwContactAO=0.35f; graphics.pwSoftLighting=0.65f; }
+			auto preset=[&](bool aa,float ao,float soft,float haze,float grade,float glow,float terrain,bool wide){
+				graphics.pwPostAA=aa; graphics.pwContactAO=ao; graphics.pwSoftLighting=soft;
+				graphics.pwHaze=haze; graphics.pwHazeDistance=320.0f; graphics.pwColorGrade=grade;
+				graphics.pwGlow=glow; graphics.pwTerrainSoftness=terrain; graphics.pwWideAO=wide;
+			};
+			if (ImGui::MenuItem("Classic (no post effects)")) preset(false,0,0,0,0,0,0,false);
+			if (ImGui::MenuItem("Low (soft lighting + AA)")) preset(true,0,0.65f,0,0.25f,0,0.35f,false);
+			if (ImGui::MenuItem("Balanced (natural atmosphere)")) preset(true,0.45f,0.75f,0.38f,0.35f,0.12f,0.45f,false);
+			if (ImGui::MenuItem("Atmospheric (enhanced AO + haze)")) preset(true,0.70f,0.88f,0.60f,0.60f,0.28f,0.65f,true);
 			ImGui::Separator();
 			ImGui::Checkbox("Edge anti-aliasing (FXAA)", &graphics.pwPostAA);
 			ImGui::SliderFloat("Contact ambient occlusion", &graphics.pwContactAO, 0.0f, 1.0f, "%.2f");
+			ImGui::Checkbox("Wide AO (extra depth samples)", &graphics.pwWideAO);
 			ImGui::SliderFloat("Soft material lighting", &graphics.pwSoftLighting, 0.0f, 1.0f, "%.2f");
-			ImGui::TextWrapped("AO requires sampleable depth. Classic bypasses the post-processing pass.");
+			ImGui::SliderFloat("Terrain softness", &graphics.pwTerrainSoftness, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat("Distance haze", &graphics.pwHaze, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat("Haze distance", &graphics.pwHazeDistance, 50.0f, 2000.0f, "%.0f");
+			ImGui::SliderFloat("Natural colour grade", &graphics.pwColorGrade, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat("Highlight glow", &graphics.pwGlow, 0.0f, 1.0f, "%.2f");
+			ImGui::TextWrapped("AO and haze require sampleable depth. Atmospheric costs more than Balanced. Classic bypasses post-processing.");
 			ImGui::EndMenu();
 		}
 
