@@ -16,6 +16,7 @@
 
 #include <L3DFile.h>
 #include "Resources/PWObjImport.h"
+#include "Resources/PWVisibility.h"
 #include "Graphics/Mesh.h"
 
 #include "AxisAlignedBoundingBox.h"
@@ -67,8 +68,11 @@ public:
 	[[nodiscard]] const std::vector<PWUVTriangle>& PWUVPreview() const { return _pwUVPreview; }
 	PWGeometry BuildPWGeometry(const pw::ObjGroups& groups) const;
 	void SetPWGeometry(PWGeometry geometry) { _pwMesh = std::move(geometry.mesh); _pwPrimitives = std::move(geometry.primitives); _pwUVPreview = std::move(geometry.uvPreview); }
-	void RestorePWGeometry() { _pwMesh.reset(); _pwPrimitives.clear(); _pwUVPreview.clear(); }
+	void RestorePWGeometry() { _pwMesh.reset(); _pwPrimitives.clear(); _pwUVPreview.clear(); _pwWorldVisible.reset(); }
 	[[nodiscard]] bool HasPWGeometry() const { return bool(_pwMesh); }
+	[[nodiscard]] bool DrawInWorld() const { return pw::DrawWorldPart(_flags.isPhysics,_flags.status,_flags.lodMask,HasPWGeometry(),_pwWorldVisible); }
+	[[nodiscard]] std::optional<bool> PWWorldVisibility() const { return _pwWorldVisible; }
+	void SetPWWorldVisibility(std::optional<bool> visible) { _pwWorldVisible=visible; }
 
 private:
 	graphics::L3DMesh& _l3dMesh;
@@ -79,6 +83,7 @@ private:
 	std::unique_ptr<graphics::Mesh> _pwMesh;
 	std::vector<Primitive> _pwPrimitives;
 	std::vector<PWUVTriangle> _pwUVPreview;
+	std::optional<bool> _pwWorldVisible;
 	uint32_t _sourceIndex = 0;
 	std::vector<Primitive> _primitives;
 

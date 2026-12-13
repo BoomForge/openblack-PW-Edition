@@ -155,6 +155,21 @@ void MeshViewer::Draw() noexcept
 	const auto importedCount=std::count_if(mesh->GetSubMeshes().begin(),mesh->GetSubMeshes().end(),
 	    [](const auto& sub){return sub->HasPWGeometry();});
 	ImGui::Text("Active geometry: %s (%zu replacement submeshes)", importedCount ? "Imported OBJ" : "Original L3D", static_cast<size_t>(importedCount));
+	if (importedCount)
+	{
+		if (ImGui::Button("Render all imported parts in world"))
+		{
+			try { pw::SetCompleteModelVisibility(*mesh,true); _exportStatus="All imported visual parts enabled in world"; }
+			catch(const std::exception& ex) { _exportStatus=ex.what(); }
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Use original LOD visibility"))
+		{
+			try { pw::SetCompleteModelVisibility(*mesh,false); _exportStatus="Original LOD visibility restored"; }
+			catch(const std::exception& ex) { _exportStatus=ex.what(); }
+		}
+		ImGui::TextWrapped("Imported parts may represent separate LODs. Enable only the parts needed for the complete model below.");
+	}
 	ImGui::Separator();
 
 	ImGui::Columns(2, nullptr, false);
@@ -265,6 +280,15 @@ void MeshViewer::Draw() noexcept
 	}
 
 	auto const& submesh = mesh->GetSubMeshes()[_selectedSubMesh];
+	if (submesh->HasPWGeometry() && !submesh->IsPhysics())
+	{
+		bool visible=submesh->DrawInWorld();
+		if (ImGui::Checkbox("Render selected part in world", &visible))
+		{
+			try { pw::SetModelPartVisibility(*mesh,submesh->SourceIndex(),visible); _exportStatus="Imported part visibility saved"; }
+			catch(const std::exception& ex) { _exportStatus=ex.what(); }
+		}
+	}
 
 	auto flags = submesh->GetFlags();
 	std::array<char, 0x20> subMeshFlagStr;
@@ -322,8 +346,7 @@ void MeshViewer::Draw() noexcept
                 size_t triangles=0;
                 for (const auto& part:mesh->GetSubMeshes())
                 {
-                    const auto flags=part->GetFlags();
-                    if (_wholeModel && !_previewAllLODs && (flags.isPhysics || flags.status!=0 || (flags.lodMask&1)==0)) continue;
+                    if (_wholeModel && !_previewAllLODs && !part->DrawInWorld()) continue;
                     if (!_wholeModel && part.get()!=submesh.get()) continue;
                     for (const auto& tri:part->PWUVPreview())
                     {

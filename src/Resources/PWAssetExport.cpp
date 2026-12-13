@@ -280,6 +280,74 @@ std::filesystem::path ModelOverridePath(const graphics::L3DMesh& mesh)
     if(root.empty()||!mesh.GetPWPackIndex()||mesh.IsBoned()) return {};
     return root/"models"/(std::to_string(*mesh.GetPWPackIndex())+".obj");
 }
+namespace {
+using Visibility = std::map<uint32_t,bool>;
+std::filesystem::path VisibilityPath(const graphics::L3DMesh& mesh)
+{
+    auto path=ModelOverridePath(mesh);
+    if(!path.empty()) path += ".visibility";
+    return path;
+}
+Visibility ReadVisibility(const graphics::L3DMesh& mesh)
+{
+    Visibility result;
+    const auto path=VisibilityPath(mesh);
+    if(path.empty()||!std::filesystem::exists(path)) return result;
+    if(std::filesystem::file_size(path)>8192) throw std::runtime_error("Model visibility file too large");
+    std::ifstream in(path);
+    uint32_t index; int value;
+    while(in>>index>>value)
+    {
+        if(value!=0&&value!=1) throw std::runtime_error("Invalid model visibility value");
+        result[index]=value!=0;
+    }
+    if(!in.eof()) throw std::runtime_error("Invalid model visibility file");
+    return result;
+}
+void ApplyVisibility(graphics::L3DMesh& mesh,const Visibility& settings)
+{
+    for(const auto& sub:mesh.GetSubMeshes())
+    {
+        const auto it=settings.find(sub->SourceIndex());
+        sub->SetPWWorldVisibility(sub->HasPWGeometry()&&it!=settings.end()?std::optional<bool>(it->second):std::nullopt);
+    }
+}
+void SaveVisibility(graphics::L3DMesh& mesh,const Visibility& settings)
+{
+    const auto path=VisibilityPath(mesh);
+    if(path.empty()) throw std::runtime_error("No model override path");
+    std::filesystem::create_directories(path.parent_path());
+    auto tmp=path;tmp+=".tmp";
+    try {
+        std::ofstream out(tmp);
+        for(const auto& [index,value]:settings) out<<index<<' '<<int(value)<<'\n';
+        out.close();
+        if(!out) throw std::runtime_error("Could not save model visibility");
+        std::filesystem::rename(tmp,path);
+    } catch(...) {std::error_code ec;std::filesystem::remove(tmp,ec);throw;}
+    ApplyVisibility(mesh,settings);
+}
+}
+void SetModelPartVisibility(graphics::L3DMesh& mesh,uint32_t sourceIndex,bool visible)
+{
+    Visibility settings;
+    bool found=false;
+    for(const auto& sub:mesh.GetSubMeshes())
+    {
+        if(!sub->HasPWGeometry()||sub->IsPhysics()) continue;
+        if(sub->SourceIndex()==sourceIndex){settings[sourceIndex]=visible;found=true;}
+        else if(sub->PWWorldVisibility())settings[sub->SourceIndex()]=*sub->PWWorldVisibility();
+    }
+    if(!found) throw std::runtime_error("Selected part has no imported geometry");
+    SaveVisibility(mesh,settings);
+}
+void SetCompleteModelVisibility(graphics::L3DMesh& mesh,bool complete)
+{
+    Visibility settings;
+    if(complete) for(const auto& sub:mesh.GetSubMeshes())
+        if(sub->HasPWGeometry()&&!sub->IsPhysics()) settings[sub->SourceIndex()]=true;
+    SaveVisibility(mesh,settings);
+}
 std::string ImportModel(graphics::L3DMesh& mesh,const std::filesystem::path& obj,bool persist)
 {
     const auto destination=ModelOverridePath(mesh);
@@ -288,6 +356,7 @@ std::string ImportModel(graphics::L3DMesh& mesh,const std::filesystem::path& obj
     std::ifstream stream(obj);
     if(!stream) throw std::runtime_error("Could not open OBJ");
     auto groups=ReadOBJ(stream);
+    const auto visibility=ReadVisibility(mesh);
     std::vector<std::pair<graphics::L3DSubMesh*,graphics::L3DSubMesh::PWGeometry>> staged;
     std::set<std::string> expected,required;
     auto visible=[](const graphics::L3DSubMesh& s){const auto f=s.GetFlags();return !f.isPhysics&&f.status==0&&(f.lodMask&1)!=0;};
@@ -341,6 +410,9 @@ std::string ImportModel(graphics::L3DMesh& mesh,const std::filesystem::path& obj
     }
     for(auto* sub:omitted) sub->RestorePWGeometry();
     for(auto& [sub,geometry]:staged) sub->SetPWGeometry(std::move(geometry));
+    ApplyVisibility(mesh,visibility);
+    visibleCount=0;
+    for(const auto& [sub,geometry]:staged) if(sub->DrawInWorld()) ++visibleCount;
     const auto status=std::to_string(staged.size())+" submeshes replaced ("+std::to_string(visibleCount)+" visible), "+std::to_string(corners/3)+" triangles with OBJ UVs; "+std::to_string(omitted.size())+" unused submeshes kept original"+(remapped?"; single material mapped automatically":"");
     SPDLOG_LOGGER_INFO(spdlog::get("game"), "PW OBJ import {} from {}: {}",mesh.GetDebugName(),obj.string(),status);
     return status;
@@ -356,6 +428,12 @@ void RestoreModel(graphics::L3DMesh& mesh)
         std::filesystem::rename(path,backup);
     }
     for(const auto& sub:mesh.GetSubMeshes()) sub->RestorePWGeometry();
+    const auto visibilityPath=VisibilityPath(mesh);
+    if(std::filesystem::exists(visibilityPath)) {
+        auto backup=visibilityPath; backup+=".disabled";
+        for(unsigned i=1;std::filesystem::exists(backup);++i) backup=visibilityPath.string()+".disabled."+std::to_string(i);
+        std::filesystem::rename(visibilityPath,backup);
+    }
 }
 std::string ImportBundleTextures(const graphics::L3DMesh& mesh,const std::filesystem::path& obj)
 {

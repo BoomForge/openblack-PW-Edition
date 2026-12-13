@@ -1236,8 +1236,7 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 		{
 			continue;
 		}
-		const auto flags = subMesh->GetFlags();
-		if (!drawAll && (flags.isPhysics || flags.status != 0 || (flags.lodMask & 1) == 0))
+		if (!drawAll && !subMesh->DrawInWorld())
 		{
 			continue;
 		}
