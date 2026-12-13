@@ -465,6 +465,11 @@ bool Game::Initialize() noexcept
 			}
 			Locator::gameActionSystem::value().ProcessEvent(event);
 		}
+		else if (event.type == SDL_EVENT_KEY_UP || event.type == SDL_EVENT_MOUSE_BUTTON_UP || event.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+		{
+			// Release previously held world controls even when the editor captures input.
+			Locator::gameActionSystem::value().ProcessEvent(event);
+		}
 	}));
 
 	if (!fileSystem.IsPathValid(_gamePath))
@@ -586,6 +591,7 @@ bool Game::Initialize() noexcept
 	{
 		const auto meshId = static_cast<MeshId>(i);
 		meshManager.Load(meshId, resources::L3DLoader::FromBufferTag {}, k_MeshNames.at(i), mesh);
+		meshManager.Handle(resources::HashIdentifier(meshId))->SetPWPackIndex(static_cast<uint32_t>(i));
 		++i;
 	}
 

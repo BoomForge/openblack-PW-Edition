@@ -161,6 +161,7 @@ struct Texture2d
 	const TextureFormat format;
 	// Keep the original GPU resource alive while a replacement is in use.
 	std::optional<uint32_t> pwPackId {};
+	std::string pwRawSource {};
 	std::shared_ptr<Texture2d> pwReplacement {};
 	[[nodiscard]] const Texture2d& Active() const noexcept { return pwReplacement ? *pwReplacement : *this; }
 };

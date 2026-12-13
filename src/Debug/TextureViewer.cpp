@@ -10,6 +10,12 @@
 #include "TextureViewer.h"
 
 #include <algorithm>
+#include <map>
+#include <set>
+#include <tuple>
+#include "3D/L3DMesh.h"
+#include "3D/L3DSubMesh.h"
+#include "Resources/PWAssetExport.h"
 #include <imgui_stdlib.h>
 #include "Resources/PWTextureOverrides.h"
 
@@ -26,107 +32,77 @@ TextureViewer::TextureViewer() noexcept
 {
 }
 
+void TextureViewer::BuildCatalog()
+{
+    const auto& resources = Locator::resources::value();
+    const auto& textures = Locator::resources::value().GetTextures();
+    const auto& meshes = Locator::resources::value().GetMeshes();
+    std::map<entt::id_type, std::set<std::string>> usage;
+    meshes.Each([&](entt::id_type, const graphics::L3DMesh& mesh) {
+        const auto group = pw::Category(mesh.GetDebugName());
+        if (group == "Unsorted") return;
+        for (const auto& sub : mesh.GetSubMeshes())
+            for (const auto& p : sub->GetPrimitives())
+                if (!mesh.GetSkins().contains(p.skinID) && textures.Contains(p.skinID)) usage[p.skinID].insert(group);
+    });
+    _catalog.clear();
+    textures.Each([&](entt::id_type id, const graphics::Texture2d& texture) {
+        const auto label = texture.pwPackId ? texture.name + " [" + pw::HexId(*texture.pwPackId) + "]" : texture.name;
+        auto category = pw::Category(texture.name);
+        auto found = usage.find(id);
+        if (found != usage.end())
+        {
+            if (found->second.size() == 1) category = *found->second.begin();
+            else if (found->second.size() > 1) category = "Shared";
+        }
+        _catalog.push_back({id, label, category});
+    });
+    std::sort(_catalog.begin(), _catalog.end(), [](const auto& a, const auto& b) {
+        return std::tie(a.category, a.label, a.id) < std::tie(b.category, b.label, b.id);
+    });
+    _catalogSize = textures.Size();
+    _catalogBuilt = true;
+}
 void TextureViewer::Draw() noexcept
 {
-	float fontSize = ImGui::GetFontSize();
-	const auto& textures = Locator::resources::value().GetTextures();
-
-	_filter.Draw("Search textures");
-
-	ImGui::BeginChild("textures", ImVec2(fontSize * 15.0f, 0));
-	auto textureSize = ImGui::GetItemRectSize();
-	ImGui::BeginChild("texturesSelect", ImVec2(textureSize.x - 5, textureSize.y - ImGui::GetTextLineHeight() - 5), true);
-	uint32_t displayedTexture = 0;
-
-	textures.Each([this, &displayedTexture](entt::id_type id, const graphics::Texture2d& texture) {
-		const auto label = texture.pwPackId ? texture.name + " [" + pw::HexId(*texture.pwPackId) + "]" : texture.name;
-		if (_filter.PassFilter(label.c_str()))
-		{
-			displayedTexture++;
-
-			ImGui::PushID(static_cast<int>(id));
-			if (ImGui::Selectable(label.c_str(), id == _selectedTexture))
-			{
-				_selectedTexture = id;
-				_status.clear();
-				_sourcePath.clear();
-			}
-			if (ImGui::IsItemHovered())
-			{
-				ImGui::SetTooltip("%s", label.c_str());
-			}
-			ImGui::PopID();
-		}
-	});
-	ImGui::EndChild();
-	ImGui::Text("%u textures", displayedTexture);
-	ImGui::EndChild();
-
-	ImGui::SameLine();
-
-	ImGui::BeginChild("viewer", ImVec2(0, 0));
-
-	if (textures.Contains(_selectedTexture))
-	{
-		auto texture = textures.Handle(_selectedTexture);
-
-		ImGui::TextUnformatted(texture->name.c_str());
-		if (texture->pwPackId)
-		{
-			ImGui::Text("Packed texture ID: 0x%s", pw::HexId(*texture->pwPackId).c_str());
-			ImGui::Text("Original: %u x %u", texture->resolution.x, texture->resolution.y);
-			ImGui::TextUnformatted(texture->pwReplacement ? "Live replacement active" : "Original active");
-			ImGui::TextWrapped("Override: %s", pw::PackedPath(*texture->pwPackId).string().c_str());
-			ImGui::InputText("PNG file path", &_sourcePath);
-			auto queue = [this](Pending action) {
-				_pending = action;
-				_pendingTexture = _selectedTexture;
-				_pendingPath = _sourcePath;
-			};
-			if (ImGui::Button("Import PNG / apply live")) queue(Pending::Import);
-			ImGui::SameLine();
-			if (ImGui::Button("Reload saved PNG")) queue(Pending::Reload);
-			if (ImGui::Button("Restore original")) queue(Pending::Restore);
-			ImGui::Checkbox("Preview original", &_showOriginal);
-			ImGui::TextWrapped("%s", _status.c_str());
-			ImGui::TextWrapped("PNG up to 2048 pixels; preserve the original aspect ratio. All objects sharing this texture ID change.");
-		}
-		else
-		{
-			ImGui::TextUnformatted("Read-only preview (not a packed object texture).");
-		}
-		const auto& shown = _showOriginal ? *texture : texture->Active();
-		const auto* formatStr = graphics::k_TextureFormatStrings.at(static_cast<size_t>(shown.format));
-		ImGui::Text("%u x %u, %s", shown.resolution.x, shown.resolution.y, formatStr);
-		const float scale = std::min(512.0f / std::max(1u, static_cast<unsigned>(shown.resolution.x)),
-		                             512.0f / std::max(1u, static_cast<unsigned>(shown.resolution.y)));
-		ImGui::Image(static_cast<ImTextureID>(shown.handle.id), ImVec2(shown.resolution.x * scale, shown.resolution.y * scale));
-	}
-
-	ImGui::EndChild();
+    const auto& textures = Locator::resources::value().GetTextures();
+    if (!_catalogBuilt || _catalogSize != textures.Size()) BuildCatalog();
+    _filter.Draw("Search by name / ID");
+    if (ImGui::Button("Refresh folders")) BuildCatalog();
+    ImGui::SameLine();
+    ImGui::Text("%zu textures", _catalog.size());
+    ImGui::BeginChild("folders", ImVec2(275, 0), ImGuiChildFlags_Borders);
+    static constexpr const char* categories[] = {"UI", "Landscape", "Nature", "Buildings", "Characters & creatures", "Effects", "Shared", "Unsorted"};
+    for (const auto* category : categories)
+    {
+        size_t count = 0;
+        for (const auto& entry : _catalog)
+            if (entry.category == category && _filter.PassFilter(entry.label.c_str())) ++count;
+        if (!count) continue;
+        ImGui::PushID(category);
+        const auto title = std::string(category) + " (" + std::to_string(count) + ")";
+        if (ImGui::TreeNodeEx(title.c_str(), _filter.IsActive() ? ImGuiTreeNodeFlags_DefaultOpen : 0))
+        {
+            for (const auto& entry : _catalog)
+            {
+                if (entry.category != category || !_filter.PassFilter(entry.label.c_str())) continue;
+                ImGui::PushID(static_cast<int>(entry.id));
+                if (ImGui::Selectable(entry.label.c_str(), _selectedTexture == entry.id)) _selectedTexture = entry.id;
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", entry.label.c_str());
+                ImGui::PopID();
+            }
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginChild("viewer", ImVec2(0, 0));
+    if (textures.Contains(_selectedTexture)) _panel.Draw(_selectedTexture);
+    else ImGui::TextWrapped("Select a texture from a category. Folders use asset names and model references; terrain arrays are not yet listed.");
+    ImGui::EndChild();
 }
-
-void TextureViewer::Update() noexcept
-{
-	if (_pending == Pending::None) return;
-	const auto action = _pending;
-	_pending = Pending::None;
-	auto& textures = Locator::resources::value().GetTextures();
-	if (!textures.Contains(_pendingTexture)) { _status = "Texture no longer available"; return; }
-	auto texture = textures.Handle(_pendingTexture);
-	if (!texture->pwPackId) { _status = "Read-only texture"; return; }
-	std::string error;
-	bool ok = false;
-	switch (action)
-	{
-	case Pending::Import: ok = pw::ApplyPacked(*texture, _pendingPath, true, error); break;
-	case Pending::Reload: ok = pw::ApplyPacked(*texture, pw::PackedPath(*texture->pwPackId), false, error); break;
-	case Pending::Restore: ok = pw::RestorePacked(*texture, error); break;
-	default: break;
-	}
-	_status = ok ? (action == Pending::Restore ? "Original restored; PNG retained as disabled backup." : "Live replacement applied.") : error;
-	if (ok) _showOriginal = false;
-}
+void TextureViewer::Update() noexcept { _panel.Update(); }
 
 void TextureViewer::ProcessEventOpen([[maybe_unused]] const SDL_Event& event) noexcept {}
 

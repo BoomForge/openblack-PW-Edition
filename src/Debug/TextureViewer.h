@@ -13,6 +13,9 @@
 #include <string>
 
 #include "Window.h"
+#include "PWTexturePanel.h"
+#include <vector>
+#include <cstddef>
 
 namespace openblack::debug::gui
 {
@@ -29,13 +32,12 @@ protected:
 
 private:
 	entt::id_type _selectedTexture {};
-	std::string _sourcePath;
-	std::string _status;
-	bool _showOriginal {false};
-	enum class Pending { None, Import, Reload, Restore };
-	Pending _pending {Pending::None};
-	entt::id_type _pendingTexture {};
-	std::string _pendingPath;
+	PWTexturePanel _panel;
+	struct Entry { entt::id_type id; std::string label; std::string category; };
+	std::vector<Entry> _catalog;
+	size_t _catalogSize = 0;
+	bool _catalogBuilt = false;
+	void BuildCatalog();
 	ImGuiTextFilter _filter;
 };
 } // namespace openblack::debug::gui

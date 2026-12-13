@@ -49,6 +49,7 @@ L3DLoader::result_type L3DLoader::operator()(FromBufferTag, const std::string& d
 L3DLoader::result_type L3DLoader::operator()(FromDiskTag, const std::filesystem::path& path) const
 {
 	auto mesh = std::make_shared<graphics::L3DMesh>(path.stem().string());
+	mesh->SetPWSourcePath(path);
 	auto pathExt = string_utils::LowerCase(path.extension().string());
 
 	if (pathExt == ".l3d")
@@ -174,6 +175,7 @@ Texture2dLoader::result_type Texture2dLoader::operator()(FromDiskTag, const std:
 	const auto resolution = glm::u16vec2(width, height);
 	auto texture = Locator::rendererInterface::value().CreateTexture2d(name, data, resolution, 1, format,
 	                                                                   graphics::Wrapping::Repeat, graphics::Filter::Linear);
+	if (texture) texture->pwRawSource = rawTexturePath.string();
 	return texture;
 }
 

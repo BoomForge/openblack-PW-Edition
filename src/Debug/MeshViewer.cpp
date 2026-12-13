@@ -10,6 +10,12 @@
 #include "MeshViewer.h"
 
 #include <algorithm>
+#include <cmath>
+#include <set>
+#include <limits>
+#include <glm/geometric.hpp>
+#include "Resources/PWAssetExport.h"
+#include "Input/GameActionMapInterface.h"
 
 #include <SDL3/SDL_events.h>
 #include <glm/gtc/matrix_transform.hpp>
@@ -83,6 +89,10 @@ void MeshViewer::Draw() noexcept
 				_selectedMesh = id;
 				_selectedSubMesh = 0;
 				_selectedAnimation.reset();
+				_materialTexture.reset();
+				_frameModel = true;
+				_exportStatus.clear();
+				_exportedModel.clear();
 			}
 			if (ImGui::IsItemHovered())
 			{
@@ -100,6 +110,7 @@ void MeshViewer::Draw() noexcept
 
 	ImGui::Columns(2, nullptr, false);
 
+	if (!meshes.Contains(_selectedMesh)) { ImGui::Columns(1); ImGui::EndChild(); return; }
 	auto mesh = meshes.Handle(_selectedMesh);
 
 	static std::array<char, 0x400> bitfieldTitle;
@@ -167,6 +178,17 @@ void MeshViewer::Draw() noexcept
 		return;
 	}
 	ImGui::Text("%zu submeshes", mesh->GetSubMeshes().size());
+	ImGui::Checkbox("Whole model preview", &_wholeModel);
+	if (ImGui::Button("Frame model")) _frameModel = true;
+	if (ImGui::Button("Export native L3D")) { _exportMesh = _selectedMesh; _exportModel = false; }
+	if (!mesh->IsBoned() && ImGui::Button("Export OBJ for Blender")) { _exportMesh = _selectedMesh; _exportModel = true; }
+	if (mesh->IsBoned()) ImGui::TextWrapped("Rigged mesh: native L3D export only for now.");
+	if (!_exportedModel.empty())
+	{
+		ImGui::TextWrapped("%s", _exportedModel.string().c_str());
+		if (ImGui::Button("Open model export folder")) pw::OpenLocal(_exportedModel.parent_path());
+	}
+	ImGui::TextWrapped("%s", _exportStatus.c_str());
 	ImGui::SliderInt("submesh", &_selectedSubMesh, 0, static_cast<int>(mesh->GetSubMeshes().size()) - 1);
 	ImGui::DragFloat3("position", &_cameraPosition[0], 0.5f);
 	ImGui::Checkbox("View bounding box", &_viewBoundingBox);
@@ -205,25 +227,31 @@ void MeshViewer::Draw() noexcept
 
 	auto const& graphicsMesh = submesh->GetMesh();
 	ImGui::Text("Vertices %u, Indices %u", graphicsMesh.GetVertexBuffer().vertexCount, graphicsMesh.GetIndexBuffer().count);
-	if (ImGui::TreeNode("Material textures"))
-	{
-		const auto& textures = Locator::resources::value().GetTextures();
-		for (const auto& primitive : submesh->GetPrimitives())
-		{
-			if (mesh->GetSkins().contains(primitive.skinID))
-				ImGui::Text("Embedded skin 0x%X (read-only)", primitive.skinID);
-			else if (textures.Contains(primitive.skinID))
-			{
-				const auto texture = textures.Handle(primitive.skinID);
-				if (texture->pwPackId)
-					ImGui::TextWrapped("%s [0x%s]%s", texture->name.c_str(), pw::HexId(*texture->pwPackId).c_str(),
-					                   texture->pwReplacement ? " (replaced)" : "");
-				else
-					ImGui::TextUnformatted(texture->name.c_str());
-			}
-		}
-		ImGui::TreePop();
-	}
+    if (ImGui::TreeNodeEx("Material textures", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        const auto& textures = Locator::resources::value().GetTextures();
+        std::set<uint32_t> seen;
+        for (const auto& part : mesh->GetSubMeshes())
+        {
+            for (const auto& primitive : part->GetPrimitives())
+            {
+                if (!seen.insert(primitive.skinID).second) continue;
+                if (mesh->GetSkins().contains(primitive.skinID))
+                    ImGui::Text("Embedded skin 0x%X (read-only)", primitive.skinID);
+                else if (textures.Contains(primitive.skinID))
+                {
+                    const auto texture = textures.Handle(primitive.skinID);
+                    const auto label = texture->name + " [" + pw::HexId(primitive.skinID) + "]";
+                    ImGui::PushID(static_cast<int>(primitive.skinID));
+                    if (ImGui::Selectable(label.c_str(), _materialTexture == primitive.skinID))
+                        _materialTexture = primitive.skinID;
+                    ImGui::PopID();
+                }
+            }
+        }
+        if (_materialTexture && textures.Contains(*_materialTexture)) _texturePanel.Draw(*_materialTexture);
+        ImGui::TreePop();
+    }
 
 	if (_selectedSubMesh >= 0 && ImGui::TreeNodeEx("Spawn"))
 	{
@@ -276,7 +304,10 @@ void MeshViewer::Draw() noexcept
 	}
 	ImGui::Columns(1);
 
-	ImGui::Image(static_cast<ImTextureID>(_frameBuffer->colorAttachment.id), ImVec2(512, 512));
+	ImGui::TextWrapped("Hover preview: WASD / Shift speed, Ctrl+W/S or Q/E pitch, middle-drag rotate, wheel zoom.");
+	const float previewSize = std::clamp(ImGui::GetContentRegionAvail().x - 8.0f, 64.0f, 512.0f);
+	ImGui::Image(static_cast<ImTextureID>(_frameBuffer->colorAttachment.id), ImVec2(previewSize, previewSize));
+	NavigatePreview();
 
 	ImGui::EndChild();
 
@@ -312,6 +343,50 @@ void MeshViewer::Draw() noexcept
 	ImGui::EndChild();
 }
 
+void MeshViewer::FrameModel(const graphics::L3DMesh& mesh)
+{
+    const auto bounds = mesh.GetBoundingBox();
+    auto size = bounds.Size();
+    auto center = bounds.Center();
+    const float extent = std::max({size.x, size.y, size.z, 0.1f});
+    _cameraScale = std::isfinite(extent) ? std::clamp(extent, 0.1f, 10000.0f) : 1.0f;
+    if (!std::isfinite(center.x) || !std::isfinite(center.y) || !std::isfinite(center.z)) center = glm::vec3(0);
+    _yaw = -2.35619449f; _pitch = -0.35f;
+    const glm::vec3 forward(std::cos(_pitch)*std::sin(_yaw), std::sin(_pitch), std::cos(_pitch)*std::cos(_yaw));
+    _cameraPosition = center - forward * (_cameraScale * 1.8f);
+}
+void MeshViewer::NavigatePreview()
+{
+    const auto& io = ImGui::GetIO();
+    const bool hovered = ImGui::IsItemHovered();
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) _rotatePreview = true;
+    if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) _rotatePreview = false;
+    const bool active = (hovered || _rotatePreview) && !io.WantTextInput && !ImGui::IsAnyItemActive();
+    if (active)
+    {
+        ImGui::SetNextFrameWantCaptureKeyboard(true);
+        if (!_previewControls)
+        {
+            SDL_Event release {};
+            release.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+            Locator::gameActionSystem::value().ProcessEvent(release);
+        }
+        const float dt = std::clamp(io.DeltaTime, 0.0f, 0.05f);
+        const float w = float(ImGui::IsKeyDown(ImGuiKey_W)) - float(ImGui::IsKeyDown(ImGuiKey_S));
+        const float d = float(ImGui::IsKeyDown(ImGuiKey_D)) - float(ImGui::IsKeyDown(ImGuiKey_A));
+        const float pitch = float(ImGui::IsKeyDown(ImGuiKey_Q)) - float(ImGui::IsKeyDown(ImGuiKey_E));
+        if (_rotatePreview) { _yaw -= io.MouseDelta.x * 0.008f; _pitch -= io.MouseDelta.y * 0.008f; }
+        _pitch = std::clamp(_pitch + (pitch + (io.KeyCtrl ? w : 0.0f)) * dt * 1.5f, -1.50f, 1.50f);
+        const glm::vec3 forward(std::sin(_yaw), 0, std::cos(_yaw));
+        const glm::vec3 right(-forward.z, 0, forward.x);
+        const glm::vec3 look(std::cos(_pitch)*forward.x, std::sin(_pitch), std::cos(_pitch)*forward.z);
+        const float step = _cameraScale * dt * (io.KeyShift ? 2.0f : 1.0f);
+        _cameraPosition += (forward * (io.KeyCtrl ? 0.0f : w) + right * d) * step;
+        if (hovered) _cameraPosition += look * io.MouseWheel * _cameraScale * 0.18f;
+    }
+    _previewControls = active;
+}
+
 void MeshViewer::Update() noexcept
 {
 	using namespace ecs::components;
@@ -320,10 +395,26 @@ void MeshViewer::Update() noexcept
 
 	auto const& meshes = Locator::resources::value().GetMeshes();
 	auto const& animations = Locator::resources::value().GetAnimations();
-	Camera camera;
-	camera.SetOrigin(_cameraPosition).SetFocus(glm::vec3(0.0f)).SetProjectionMatrixPerspective(70.0f, 1.0f, 1.0f, 1024.0f);
-
+	_texturePanel.Update();
+	if (_exportModel)
+	{
+		const bool obj = *_exportModel;
+		_exportModel.reset();
+		try
+		{
+			if (!meshes.Contains(_exportMesh)) throw std::runtime_error("Model is no longer available");
+			_exportedModel = pw::ExportModel(*meshes.Handle(_exportMesh), obj);
+			_exportStatus = "Model exported for local editing";
+		}
+		catch (const std::exception& ex) { _exportStatus = ex.what(); }
+	}
+	if (!meshes.Contains(_selectedMesh) || !_frameBuffer) return;
 	const auto& mesh = meshes.Handle(_selectedMesh);
+	if (_frameModel) { FrameModel(*mesh); _frameModel = false; }
+	const glm::vec3 look(std::cos(_pitch)*std::sin(_yaw), std::sin(_pitch), std::cos(_pitch)*std::cos(_yaw));
+	Camera camera;
+	camera.SetOrigin(_cameraPosition).SetFocus(_cameraPosition + look).SetProjectionMatrixPerspective(70.0f, 1.0f,
+	    std::max(0.001f, _cameraScale * 0.001f), std::max(1024.0f, _cameraScale * 100.0f));
 	if (_selectedSubMesh >= 0 && static_cast<uint32_t>(_selectedSubMesh) < mesh->GetSubMeshes().size())
 	{
 		const auto identity = glm::mat4(1.0f);
@@ -359,7 +450,7 @@ void MeshViewer::Update() noexcept
 			desc.modelMatrices = bones.data();
 			desc.matrixCount = static_cast<uint8_t>(bones.size());
 		}
-		renderer.DrawMesh(*mesh, desc, static_cast<uint8_t>(_selectedSubMesh));
+		renderer.DrawMesh(*mesh, desc, _wholeModel ? std::numeric_limits<uint8_t>::max() : static_cast<uint8_t>(_selectedSubMesh));
 	}
 
 	// Get hand position for spawn location
