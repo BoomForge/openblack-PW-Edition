@@ -106,8 +106,10 @@ bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem
         Image image;
         if (!ReadPNG(input, image, error))
             throw std::runtime_error(error.empty() ? "PNG file not found" : error);
-        if (uint64_t(image.width) * original.resolution.y != uint64_t(image.height) * original.resolution.x)
-            throw std::runtime_error("PNG aspect ratio must match the original texture");
+        // Packed object UVs are normalized; non-square and changed aspect ratios are valid.
+        // Preserve the artwork and its original UV mapping, rather than resampling the PNG.
+        if (!ValidPackedDimensions(image.width, image.height))
+            throw std::runtime_error("PNG must be between 1 and 2048 pixels on each axis");
         auto replacement = Locator::rendererInterface::value().CreateTexture2d(
             original.name, image.rgba, glm::u16vec2(image.width, image.height), 1, TextureFormat::RGBA8,
             Wrapping::Repeat, Filter::Linear);

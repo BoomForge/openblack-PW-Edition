@@ -12,6 +12,12 @@
 namespace openblack::graphics { struct Texture2d; }
 namespace pw {
 struct Image { unsigned width=0, height=0; std::vector<uint8_t> rgba; };
+inline constexpr bool ValidPackedDimensions(unsigned w, unsigned h) noexcept {
+    return w > 0 && h > 0 && w <= 2048 && h <= 2048;
+}
+inline constexpr bool DifferentAspect(unsigned w, unsigned h, unsigned originalW, unsigned originalH) noexcept {
+    return uint64_t(w)*originalH != uint64_t(h)*originalW;
+}
 inline std::string HexId(uint32_t id) {
     std::ostringstream s; s << std::hex << std::setfill('0') << std::setw(4) << id; return s.str();
 }

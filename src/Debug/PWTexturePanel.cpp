@@ -61,7 +61,10 @@ void PWTexturePanel::Draw(entt::id_type id)
         ImGui::SameLine();
         if (ImGui::Button("Restore original")) queue(Action::Restore);
         ImGui::Checkbox("Preview original", &_original);
-        ImGui::TextWrapped("Shared texture: changes affect every model using this ID.");
+        ImGui::TextWrapped("PNG up to 2048 px per axis. Any aspect ratio is accepted; preserve atlas layout and alpha. Shared texture: changes affect every model using this ID.");
+        if (texture->pwReplacement && pw::DifferentAspect(texture->Active().resolution.x, texture->Active().resolution.y,
+                                                           texture->resolution.x, texture->resolution.y))
+            ImGui::TextWrapped("Note: replacement aspect ratio differs from original. Check UV alignment in the model preview.");
     }
     else ImGui::TextUnformatted("Read-only replacement type in this preview.");
     if (texture->pwPackId || !texture->pwRawSource.empty())

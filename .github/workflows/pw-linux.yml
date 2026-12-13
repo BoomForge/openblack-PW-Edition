@@ -39,6 +39,8 @@ jobs:
           /tmp/pw-bc-test
           g++-14 -std=c++20 -Isrc pw-linux/test_obj_import.cpp -o /tmp/pw-obj-test
           /tmp/pw-obj-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_texture_dimensions.cpp -o /tmp/pw-texture-dimensions-test
+          /tmp/pw-texture-dimensions-test
       - name: Configure and compile
         run: |
           cmake --preset ninja-multi-vcpkg

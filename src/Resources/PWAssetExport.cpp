@@ -327,7 +327,7 @@ std::string ImportBundleTextures(const graphics::L3DMesh& mesh,const std::filesy
     std::set<uint32_t> ids;
     for(const auto& sub:mesh.GetSubMeshes()) if(!sub->IsPhysics())
         for(const auto& p:sub->OriginalPrimitives()) if(!mesh.GetSkins().contains(p.skinID)&&textures.Contains(p.skinID)) ids.insert(p.skinID);
-    unsigned applied=0,skipped=0,failed=0; std::string errors;
+    unsigned applied=0,skipped=0,failed=0,changedAspect=0; std::string errors;
     pack::PackFile archive; ReadPack(archive);
     for(auto id:ids)
     {
@@ -354,10 +354,15 @@ std::string ImportBundleTextures(const graphics::L3DMesh& mesh,const std::filesy
             }
         }
         if(same) {++skipped;continue;}
-        if(ApplyPacked(*texture,file,true,error)) ++applied;
+        if(ApplyPacked(*texture,file,true,error))
+        {
+            ++applied;
+            if (DifferentAspect(candidate.width,candidate.height,texture->resolution.x,texture->resolution.y)) ++changedAspect;
+        }
         else {++failed;errors+=" "+HexId(id)+": "+error;}
     }
-    return std::to_string(applied)+" applied, "+std::to_string(skipped)+" unchanged/missing, "+std::to_string(failed)+" failed."+errors;
+    return std::to_string(applied)+" applied, "+std::to_string(skipped)+" unchanged/missing, "+std::to_string(failed)+" failed."+errors+
+        (changedAspect ? " Note: "+std::to_string(changedAspect)+" replacement(s) have a different aspect ratio; check UV alignment." : "");
 }
 bool OpenLocal(const std::filesystem::path& path)
 {
