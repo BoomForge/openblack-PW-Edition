@@ -14,7 +14,6 @@ jobs:
     env:
       CC: gcc-14
       CXX: g++-14
-      CCACHE_DIR: ${{ runner.temp }}/pw-ccache
       CCACHE_MAXSIZE: 500M
       CCACHE_COMPILERCHECK: content
     steps:
@@ -39,6 +38,8 @@ jobs:
         id: cache-identity
         shell: bash
         run: |
+          export CCACHE_DIR="$RUNNER_TEMP/pw-ccache"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/pw-vcpkg-cache" "$CCACHE_DIR"
           fingerprint=$( { git rev-parse HEAD:vcpkg; "$CC" --version; "$CXX" --version; sha256sum vcpkg.json; } | sha256sum | cut -d' ' -f1)
           echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
