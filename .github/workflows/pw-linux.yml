@@ -14,6 +14,9 @@ jobs:
     env:
       CC: gcc-14
       CXX: g++-14
+      CCACHE_DIR: ${{ runner.temp }}/pw-ccache
+      CCACHE_MAXSIZE: 500M
+      CCACHE_COMPILERCHECK: content
     steps:
       - uses: actions/checkout@v4
         with:
@@ -21,16 +24,40 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-14 g++-14 ninja-build autoconf autoconf-archive automake libtool libgl1-mesa-dev libglu1-mesa-dev libltdl-dev libxext-dev libwayland-dev libwayland-egl-backend-dev mesa-vulkan-drivers
+          sudo apt-get install -y gcc-14 g++-14 ccache ninja-build autoconf autoconf-archive automake libtool libgl1-mesa-dev libglu1-mesa-dev libltdl-dev libxext-dev libwayland-dev libwayland-egl-backend-dev mesa-vulkan-drivers
       - name: Verify toolchain
         run: |
           "$CC" --version
           "$CXX" --version
           ninja --version
+          ccache --version
       - uses: lukka/get-cmake@latest
       - uses: lukka/run-vcpkg@v11
         with:
           vcpkgJsonGlob: vcpkg.json
+      - name: Prepare persistent build caches
+        id: cache-identity
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw-vcpkg-cache" "$CCACHE_DIR"
+          fingerprint=$( { git rev-parse HEAD:vcpkg; "$CC" --version; "$CXX" --version; sha256sum vcpkg.json; } | sha256sum | cut -d' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$RUNNER_TEMP/pw-vcpkg-cache,readwrite" >> "$GITHUB_ENV"
+          ccache --zero-stats
+      - name: Restore dependency binary cache
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pw-vcpkg-cache
+          key: pw-vcpkg-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-identity.outputs.fingerprint }}
+      - name: Restore compiler object cache
+        id: objects-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pw-ccache
+          key: pw-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-identity.outputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            pw-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-identity.outputs.fingerprint }}-
       - name: PW camera modifier regression
         run: |
           g++-14 -std=c++17 -Isrc pw-linux/test_camera_modifiers.cpp -o /tmp/pw-camera-test
@@ -41,10 +68,27 @@ jobs:
           /tmp/pw-obj-test
           g++-14 -std=c++20 -Isrc pw-linux/test_texture_dimensions.cpp -o /tmp/pw-texture-dimensions-test
           /tmp/pw-texture-dimensions-test
-      - name: Configure and compile
+      - name: Configure and restore dependencies
         run: |
-          cmake --preset ninja-multi-vcpkg
+          cmake --preset ninja-multi-vcpkg -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Save dependency binary cache
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pw-vcpkg-cache
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+      - name: Compile engine
+        run: |
           cmake --build --preset ninja-multi-vcpkg-release --parallel 2
+      - name: Compiler cache statistics
+        if: always()
+        run: |
+          if command -v ccache >/dev/null; then ccache --show-stats; fi
+      - name: Save compiler object cache
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pw-ccache
+          key: ${{ steps.objects-cache.outputs.cache-primary-key }}
       - name: Test
         env:
           SDL_VIDEO_DRIVER: offscreen
