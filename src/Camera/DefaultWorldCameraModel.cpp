@@ -8,6 +8,7 @@
  *******************************************************************************/
 
 #include "DefaultWorldCameraModel.h"
+#include "PWCameraMotion.h"
 
 #include <cstdlib>
 
@@ -663,23 +664,16 @@ void DefaultWorldCameraModel::HandleActions(std::chrono::microseconds dt)
 	if (PWModernCamera())
 	{
 		// Modifier state is evaluated every frame, so either key order works.
-		const auto forward = static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_FORWARDS)) -
-		                     static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_BACKWARDS));
-		const auto right = static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_RIGHT)) -
-		                   static_cast<float>(actionSystem.Get(input::BindableActionMap::MOVE_LEFT));
-		const bool pitchModifier = actionSystem.Get(input::BindableActionMap::PW_PITCH_MODIFIER);
-		const bool speedModifier = actionSystem.Get(input::BindableActionMap::PW_SPEED_MODIFIER);
-		const float speed = speedModifier ? 2.0f : 1.0f;
-
-		if (pitchModifier)
-		{
-			_rotateAroundDelta.x += forward * dp;
-		}
-		else
-		{
-			_keyBoardMoveDelta.x -= forward * dp * speed;
-		}
-		_keyBoardMoveDelta.y += right * dp * speed;
+		const auto motion = openblack::camera::ComputePWCameraMotion(
+		    actionSystem.Get(input::BindableActionMap::MOVE_FORWARDS),
+		    actionSystem.Get(input::BindableActionMap::MOVE_BACKWARDS),
+		    actionSystem.Get(input::BindableActionMap::MOVE_LEFT),
+		    actionSystem.Get(input::BindableActionMap::MOVE_RIGHT),
+		    actionSystem.Get(input::BindableActionMap::PW_PITCH_MODIFIER),
+		    actionSystem.Get(input::BindableActionMap::PW_SPEED_MODIFIER), dp);
+		_rotateAroundDelta.x += motion.pitch;
+		_keyBoardMoveDelta.x += motion.forward;
+		_keyBoardMoveDelta.y += motion.right;
 	}
 	else
 	{

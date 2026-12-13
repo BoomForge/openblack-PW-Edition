@@ -11,8 +11,6 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
-    permissions:
-      contents: write
     env:
       CC: gcc-14
       CXX: g++-14
@@ -33,6 +31,10 @@ jobs:
       - uses: lukka/run-vcpkg@v11
         with:
           vcpkgJsonGlob: vcpkg.json
+      - name: PW camera modifier regression
+        run: |
+          g++-14 -std=c++17 -Isrc pw-linux/test_camera_modifiers.cpp -o /tmp/pw-camera-test
+          /tmp/pw-camera-test
       - name: Configure and compile
         run: |
           cmake --preset ninja-multi-vcpkg
@@ -66,13 +68,6 @@ jobs:
             dist/PW-Editor-linux-x86_64.run
             dist/SHA256SUMS
           if-no-files-found: error
-      - name: Publish tested preview release
-        if: github.ref == 'refs/heads/ci-tests/pw1-3'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          tag="pw-editor-preview-$GITHUB_RUN_ID"
-          gh release create "$tag" dist/BW-PW-linux-x86_64.tar.gz dist/PW-Editor-linux-x86_64.run dist/SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "PW Editor preview $GITHUB_RUN_ID" --notes "Native Linux preview. Automated build and tests passed; owner gameplay acceptance pending. Original game data not included."
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
