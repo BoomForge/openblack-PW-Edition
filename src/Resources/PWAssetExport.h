@@ -10,5 +10,9 @@ std::filesystem::path ExportRoot();
 std::filesystem::path ExportTexture(const openblack::graphics::Texture2d& texture, bool original);
 std::filesystem::path ExportModel(const openblack::graphics::L3DMesh& mesh, bool obj);
 std::string Category(std::string_view name);
+std::filesystem::path ModelOverridePath(const openblack::graphics::L3DMesh& mesh);
+void ImportModel(openblack::graphics::L3DMesh& mesh, const std::filesystem::path& obj, bool persist);
+void RestoreModel(openblack::graphics::L3DMesh& mesh);
+std::string ImportBundleTextures(const openblack::graphics::L3DMesh& mesh, const std::filesystem::path& obj);
 bool OpenLocal(const std::filesystem::path& path);
 }

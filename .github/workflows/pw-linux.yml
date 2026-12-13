@@ -37,6 +37,8 @@ jobs:
           /tmp/pw-camera-test
           g++-14 -std=c++20 -Isrc pw-linux/test_bc_decode.cpp -o /tmp/pw-bc-test
           /tmp/pw-bc-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_obj_import.cpp -o /tmp/pw-obj-test
+          /tmp/pw-obj-test
       - name: Configure and compile
         run: |
           cmake --preset ninja-multi-vcpkg

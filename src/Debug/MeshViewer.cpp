@@ -10,6 +10,7 @@
 #include "MeshViewer.h"
 
 #include <algorithm>
+#include <imgui_stdlib.h>
 #include <cmath>
 #include <set>
 #include <limits>
@@ -61,7 +62,7 @@ MeshViewer::~MeshViewer() noexcept = default;
 void MeshViewer::Draw() noexcept
 {
 	const float fontSize = ImGui::GetFontSize();
-	auto const& meshes = Locator::resources::value().GetMeshes();
+	auto& meshes = Locator::resources::value().GetMeshes();
 	auto const& animations = Locator::resources::value().GetAnimations();
 
 	_filter.Draw("Search models / animations");
@@ -95,6 +96,7 @@ void MeshViewer::Draw() noexcept
 				_frameModel = true;
 				_exportStatus.clear();
 				_exportedModel.clear();
+				_importPath.clear();
 			}
 			if (ImGui::IsItemHovered())
 			{
@@ -193,14 +195,23 @@ void MeshViewer::Draw() noexcept
 		return;
 	}
 	ImGui::Text("%zu submeshes", mesh->GetSubMeshes().size());
-	if (ImGui::Button("Export native L3D")) { _exportMesh = _selectedMesh; _exportModel = false; }
-	if (!mesh->IsBoned() && ImGui::Button("Export OBJ for Blender")) { _exportMesh = _selectedMesh; _exportModel = true; }
+	if (ImGui::Button("Export L3D + textures")) { _exportMesh = _selectedMesh; _exportModel = false; }
+	if (!mesh->IsBoned() && ImGui::Button("Export OBJ + textures")) { _exportMesh = _selectedMesh; _exportModel = true; }
 	if (mesh->IsBoned()) ImGui::TextWrapped("Rigged mesh: native L3D export only for now.");
 	if (!_exportedModel.empty())
 	{
 		ImGui::TextWrapped("%s", _exportedModel.string().c_str());
 		if (ImGui::Button("Open model export folder")) pw::OpenLocal(_exportedModel.parent_path());
 	}
+	ImGui::InputText("Edited OBJ / L3D bundle path", &_importPath);
+	auto queueImport = [&](ImportAction action) { _importAction=action; _importMesh=_selectedMesh; _queuedImport=_importPath; };
+	if (!pw::ModelOverridePath(*mesh).empty())
+	{
+		if (ImGui::Button("Import edited OBJ live")) queueImport(ImportAction::Geometry);
+		if (ImGui::Button("Restore original model")) queueImport(ImportAction::Restore);
+		ImGui::TextWrapped("Visual geometry only; retain PW material names, triangulate, preserve scale and origin. Original collision remains.");
+	}
+	if (ImGui::Button("Import bundle textures live")) queueImport(ImportAction::Textures);
 	ImGui::TextWrapped("%s", _exportStatus.c_str());
 	ImGui::SliderInt("submesh", &_selectedSubMesh, 0, static_cast<int>(mesh->GetSubMeshes().size()) - 1);
 	ImGui::DragFloat3("position", &_cameraPosition[0], 0.5f);
@@ -403,7 +414,7 @@ void MeshViewer::Update() noexcept
 
 	auto& renderer = Locator::rendererInterface::value();
 
-	auto const& meshes = Locator::resources::value().GetMeshes();
+	auto& meshes = Locator::resources::value().GetMeshes();
 	auto const& animations = Locator::resources::value().GetAnimations();
 	_texturePanel.Update();
 	if (_exportModel)
@@ -414,9 +425,23 @@ void MeshViewer::Update() noexcept
 		{
 			if (!meshes.Contains(_exportMesh)) throw std::runtime_error("Model is no longer available");
 			_exportedModel = pw::ExportModel(*meshes.Handle(_exportMesh), obj);
-			_exportStatus = "Model exported for local editing";
+			_importPath = _exportedModel.string();
+			_exportStatus = "Model and texture bundle exported";
 		}
 		catch (const std::exception& ex) { _exportStatus = ex.what(); }
+	}
+	if (_importAction)
+	{
+		const auto action=*_importAction; _importAction.reset();
+		try
+		{
+			if(!meshes.Contains(_importMesh)) throw std::runtime_error("Model no longer available");
+			auto target=meshes.Handle(_importMesh);
+			if(action==ImportAction::Geometry) { pw::ImportModel(*target,_queuedImport,true); _exportStatus="Visual geometry replaced live"; }
+			else if(action==ImportAction::Restore) { pw::RestoreModel(*target); _exportStatus="Original geometry restored"; }
+			else _exportStatus=pw::ImportBundleTextures(*target,_queuedImport);
+		}
+		catch(const std::exception& ex) { _exportStatus=ex.what(); }
 	}
 	if (!meshes.Contains(_selectedMesh) || !_frameBuffer) return;
 	const auto& mesh = meshes.Handle(_selectedMesh);

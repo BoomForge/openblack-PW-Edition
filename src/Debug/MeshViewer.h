@@ -67,6 +67,11 @@ private:
 	entt::id_type _exportMesh {};
 	std::filesystem::path _exportedModel;
 	std::string _exportStatus;
+	std::string _importPath;
+	enum class ImportAction { Geometry, Textures, Restore };
+	std::optional<ImportAction> _importAction;
+	entt::id_type _importMesh {};
+	std::string _queuedImport;
 	void NavigatePreview();
 	void FrameModel(const graphics::L3DMesh& mesh);
 	glm::vec3 _handPosition {0.0f, 0.0f, 0.0f};

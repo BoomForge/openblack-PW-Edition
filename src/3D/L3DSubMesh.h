@@ -15,6 +15,8 @@
 #include <vector>
 
 #include <L3DFile.h>
+#include "Resources/PWObjImport.h"
+#include "Graphics/Mesh.h"
 
 #include "AxisAlignedBoundingBox.h"
 
@@ -57,7 +59,14 @@ public:
 	[[nodiscard]] bool IsPhysics() const { return _flags.isPhysics; }
 	[[nodiscard]] graphics::Mesh& GetMesh() const;
 	[[nodiscard]] const AxisAlignedBoundingBox& GetBoundingBox() const { return _boundingBox; }
-	[[nodiscard]] const std::vector<Primitive>& GetPrimitives() const { return _primitives; }
+	[[nodiscard]] const std::vector<Primitive>& GetPrimitives() const { return _pwMesh ? _pwPrimitives : _primitives; }
+	[[nodiscard]] const std::vector<Primitive>& OriginalPrimitives() const { return _primitives; }
+	[[nodiscard]] uint32_t SourceIndex() const { return _sourceIndex; }
+	struct PWGeometry { std::unique_ptr<graphics::Mesh> mesh; std::vector<Primitive> primitives; };
+	PWGeometry BuildPWGeometry(const pw::ObjGroups& groups) const;
+	void SetPWGeometry(PWGeometry geometry) { _pwMesh = std::move(geometry.mesh); _pwPrimitives = std::move(geometry.primitives); }
+	void RestorePWGeometry() { _pwMesh.reset(); _pwPrimitives.clear(); }
+	[[nodiscard]] bool HasPWGeometry() const { return bool(_pwMesh); }
 
 private:
 	graphics::L3DMesh& _l3dMesh;
@@ -65,6 +74,9 @@ private:
 	openblack::l3d::L3DSubmeshHeader::Flags _flags;
 
 	std::unique_ptr<graphics::Mesh> _mesh;
+	std::unique_ptr<graphics::Mesh> _pwMesh;
+	std::vector<Primitive> _pwPrimitives;
+	uint32_t _sourceIndex = 0;
 	std::vector<Primitive> _primitives;
 
 	AxisAlignedBoundingBox _boundingBox;

@@ -3,6 +3,12 @@
 #include "PWBCDecode.h"
 #include "PWTextureOverrides.h"
 #include "3D/L3DMesh.h"
+#include "3D/L3DSubMesh.h"
+#include "Resources/ResourcesInterface.h"
+#include "PWObjImport.h"
+#include <set>
+#include <map>
+#include <memory>
 #include "Common/Zip.h"
 #include "FileSystem/FileSystemInterface.h"
 #include "Graphics/Texture2d.h"
@@ -56,12 +62,13 @@ void SavePNG(const std::filesystem::path& path, unsigned w, unsigned h, const st
         throw std::runtime_error("Could not write PNG");
     }
 }
-std::vector<uint8_t> ModelBytes(const graphics::L3DMesh& mesh)
+std::vector<uint8_t> ModelBytes(const graphics::L3DMesh& mesh, const pack::PackFile* existing = nullptr)
 {
     if (const auto index = mesh.GetPWPackIndex())
     {
-        pack::PackFile pack;
-        ReadPack(pack);
+        pack::PackFile local;
+        if (!existing) { ReadPack(local); existing = &local; }
+        const auto& pack = *existing;
         if (*index >= pack.GetMeshes().size()) throw std::runtime_error("Packed model index no longer valid");
         return pack.GetMeshes()[*index];
     }
@@ -148,60 +155,209 @@ std::filesystem::path ExportTexture(const openblack::graphics::Texture2d& textur
     SavePNG(destination, w, h, rgba);
     return destination;
 }
-std::filesystem::path ExportModel(const openblack::graphics::L3DMesh& mesh, bool obj)
+namespace
+{
+std::filesystem::path BundleTexture(const l3d::L3DFile& source, const pack::PackFile& archive,
+                                    uint32_t id, const std::filesystem::path& dir)
+{
+    const auto path = dir / ("texture_" + HexId(id) + ".png");
+    if (std::filesystem::exists(path)) return path;
+    const auto embedded = std::find_if(source.GetSkins().begin(),source.GetSkins().end(),[&](const auto& s){return s.id==id;});
+    if (embedded != source.GetSkins().end())
+    {
+        std::vector<uint8_t> rgba;
+        rgba.reserve(embedded->texels.size()*4);
+        for (const auto& p:embedded->texels) { rgba.push_back(p.r*17); rgba.push_back(p.g*17); rgba.push_back(p.b*17); rgba.push_back(p.a*17); }
+        SavePNG(path,l3d::L3DTexture::k_Width,l3d::L3DTexture::k_Height,rgba);
+        return path;
+    }
+    const auto found=std::find_if(archive.GetTextures().begin(),archive.GetTextures().end(),[&](const auto& p){return p.second.header.id==id;});
+    if (found==archive.GetTextures().end()) return {};
+    const auto& textures=Locator::resources::value().GetTextures();
+    if (textures.Contains(id) && textures.Handle(id)->pwReplacement)
+    {
+        Image image; std::string error;
+        if (!ReadPNG(PackedPath(id),image,error)) throw std::runtime_error("Active replacement unavailable: "+HexId(id));
+        SavePNG(path,image.width,image.height,image.rgba);
+    }
+    else
+    {
+        const auto& t=found->second;
+        const std::string cc(t.ddsHeader.format.fourCC.data(),4);
+        const auto kind=cc=="DXT1"?1:cc=="DXT3"?2:cc=="DXT5"?3:0;
+        SavePNG(path,t.ddsHeader.width,t.ddsHeader.height,DecodeBC(t.ddsData,t.ddsHeader.width,t.ddsHeader.height,kind));
+    }
+    return path;
+}
+}
+std::filesystem::path ExportModel(const graphics::L3DMesh& mesh, bool obj)
 {
     if (obj && mesh.IsBoned()) throw std::runtime_error("Rigged models require a rig-aware exporter; use native L3D for now");
-    auto bytes = ModelBytes(mesh);
+    pack::PackFile archive; ReadPack(archive);
+    auto bytes=ModelBytes(mesh,&archive);
     if (bytes.empty()) throw std::runtime_error("Empty source model");
-    const auto name = (mesh.GetPWPackIndex() ? std::to_string(*mesh.GetPWPackIndex()) + "_" : "") + mesh.GetDebugName();
-    const auto destination = Unique(ExportRoot() / "models" / Category(mesh.GetDebugName()), name, obj ? ".obj" : ".l3d");
-    if (!obj)
+    l3d::L3DFile source;
+    if (source.Open(bytes)!=l3d::L3DResult::Success) throw std::runtime_error("Could not parse original L3D");
+    const auto name=SafeName((mesh.GetPWPackIndex()?std::to_string(*mesh.GetPWPackIndex())+"_":"")+mesh.GetDebugName());
+    const auto directory=Unique(ExportRoot()/"models"/Category(mesh.GetDebugName()),name,"");
+    std::filesystem::create_directories(directory/"textures");
+    try
     {
-        std::ofstream out(destination, std::ios::binary);
-        out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
-        if (!out) throw std::runtime_error("Could not write L3D");
+        const auto destination=directory/(name+(obj?".obj":".l3d"));
+        std::map<uint32_t,std::filesystem::path> images;
+        for (size_t s=0;s<source.GetSubmeshHeaders().size();++s)
+        {
+            if (source.GetSubmeshHeaders()[s].flags.isPhysics) continue;
+            for(const auto& p:source.GetPrimitiveSpan(static_cast<uint32_t>(s)))
+                if(!images.contains(p.material.skinID)) images.emplace(p.material.skinID,BundleTexture(source,archive,p.material.skinID,directory/"textures"));
+        }
+        std::ofstream notes(directory/"README.txt");
+        notes << "Local PW Editor asset bundle. Keep textures/ beside the model. Do not redistribute original game assets.\n"
+                 "OBJ: import/export in Blender with Y up, -Z forward (verify unchanged orientation), UVs, normals, triangulated faces and original PW material names. Keep model origin and scale. Import OBJ in PW Editor to replace visual geometry, then Import bundle textures to apply PNGs. Original collision, bones, placement and gameplay metadata are not modified. Embedded textures export but cannot yet be replaced.\n";
+        for(const auto& [id,path]:images) if(path.empty()) notes<<"No source texture for ID "<<HexId(id)<<" (untextured or unavailable)\n";
+        if(!notes) throw std::runtime_error("Could not write bundle notes");
+        if(!obj)
+        {
+            std::ofstream out(destination,std::ios::binary);
+            out.write(reinterpret_cast<const char*>(bytes.data()),static_cast<std::streamsize>(bytes.size()));
+            if(!out) throw std::runtime_error("Could not write L3D");
+            return destination;
+        }
+        std::ofstream out(destination), mtl(directory/(name+".mtl"));
+        out.imbue(std::locale::classic()); mtl.imbue(std::locale::classic());
+        out<<std::setprecision(9)<<"# PW Editor static geometry\nmtllib "<<name<<".mtl\n";
+        size_t base=1;
+        for(size_t s=0;s<source.GetSubmeshHeaders().size();++s)
+        {
+            if(source.GetSubmeshHeaders()[s].flags.isPhysics) continue;
+            const auto vertices=source.GetVertexSpan(static_cast<uint32_t>(s));
+            const auto indices=source.GetIndexSpan(static_cast<uint32_t>(s));
+            const auto primitives=source.GetPrimitiveSpan(static_cast<uint32_t>(s));
+            out<<"o submesh_"<<s<<'\n';
+            for(const auto& v:vertices) out<<"v "<<v.position.x<<' '<<v.position.y<<' '<<v.position.z<<'\n';
+            for(const auto& v:vertices) out<<"vt "<<v.texCoord.x<<' '<<1.0f-v.texCoord.y<<'\n';
+            for(const auto& v:vertices) out<<"vn "<<v.normal.x<<' '<<v.normal.y<<' '<<v.normal.z<<'\n';
+            size_t vi=0,ii=0; unsigned pIndex=0;
+            for(const auto& p:primitives)
+            {
+                const auto material=MaterialName(static_cast<unsigned>(s),pIndex++,p.material.skinID);
+                out<<"usemtl "<<material<<'\n';
+                mtl<<"newmtl "<<material<<"\nKa 0.2 0.2 0.2\nKd 1 1 1\nKs 0 0 0\nd 1\nillum 1\n";
+                const auto& image=images.at(p.material.skinID);
+                if(!image.empty()) {
+                    mtl<<"map_Kd textures/"<<image.filename().string()<<'\n';
+                    const auto type=p.material.type;
+                    if(type!=l3d::L3DMaterial::Type::Smooth && type!=l3d::L3DMaterial::Type::Textured)
+                        mtl<<"map_d textures/"<<image.filename().string()<<'\n';
+                }
+                mtl<<'\n';
+                const size_t count=size_t(p.numTriangles)*3;
+                if(vi+p.numVertices>vertices.size()||ii+count>indices.size()) throw std::runtime_error("Model primitive exceeds source buffers");
+                for(size_t j=0;j<count;j+=3)
+                {
+                    out<<"f";
+                    for(unsigned k=0;k<3;++k)
+                    {
+                        if(indices[ii+j+k]>=p.numVertices) throw std::runtime_error("Invalid model index");
+                        const auto v=base+vi+indices[ii+j+k]; out<<' '<<v<<'/'<<v<<'/'<<v;
+                    }
+                    out<<'\n';
+                }
+                vi+=p.numVertices; ii+=count;
+            }
+            base+=vertices.size();
+        }
+        out.flush(); mtl.flush();
+        if(!out||!mtl) throw std::runtime_error("Could not write OBJ/MTL");
         return destination;
     }
-    l3d::L3DFile source;
-    if (source.Open(bytes) != l3d::L3DResult::Success) throw std::runtime_error("Could not parse original L3D");
-    std::ofstream out(destination);
-    out.imbue(std::locale::classic());
-    out << std::setprecision(9) << "# OpenBlack PW Editor; original geometry, UVs, normals; texture IDs in material names\n";
-    size_t base = 1;
-    for (size_t s = 0; s < source.GetSubmeshHeaders().size(); ++s)
+    catch(...) { std::error_code ec; std::filesystem::remove_all(directory,ec); throw; }
+}
+std::filesystem::path ModelOverridePath(const graphics::L3DMesh& mesh)
+{
+    const auto root=Root();
+    if(root.empty()||!mesh.GetPWPackIndex()||mesh.IsBoned()) return {};
+    return root/"models"/(std::to_string(*mesh.GetPWPackIndex())+".obj");
+}
+void ImportModel(graphics::L3DMesh& mesh,const std::filesystem::path& obj,bool persist)
+{
+    const auto destination=ModelOverridePath(mesh);
+    if(destination.empty()) throw std::runtime_error("Only original packed static models support OBJ import");
+    if(!std::filesystem::is_regular_file(obj)||std::filesystem::file_size(obj)>64u*1024u*1024u) throw std::runtime_error("OBJ missing or exceeds 64 MiB");
+    std::ifstream stream(obj);
+    if(!stream) throw std::runtime_error("Could not open OBJ");
+    auto groups=ReadOBJ(stream);
+    std::vector<std::pair<graphics::L3DSubMesh*,graphics::L3DSubMesh::PWGeometry>> staged;
+    std::set<std::string> expected;
+    for(const auto& sub:mesh.GetSubMeshes())
     {
-        if (source.GetSubmeshHeaders()[s].flags.isPhysics) continue;
-        const auto vertices = source.GetVertexSpan(static_cast<uint32_t>(s));
-        const auto indices = source.GetIndexSpan(static_cast<uint32_t>(s));
-        const auto primitives = source.GetPrimitiveSpan(static_cast<uint32_t>(s));
-        out << "o submesh_" << s << '\n';
-        for (const auto& v : vertices) out << "v " << v.position.x << ' ' << v.position.y << ' ' << v.position.z << '\n';
-        for (const auto& v : vertices) out << "vt " << v.texCoord.x << ' ' << 1.0f - v.texCoord.y << '\n';
-        for (const auto& v : vertices) out << "vn " << v.normal.x << ' ' << v.normal.y << ' ' << v.normal.z << '\n';
-        size_t vi = 0, ii = 0;
-        for (const auto& primitive : primitives)
-        {
-            out << "usemtl texture_" << HexId(primitive.material.skinID) << '\n';
-            const size_t count = size_t(primitive.numTriangles) * 3;
-            if (vi + primitive.numVertices > vertices.size() || ii + count > indices.size())
-                throw std::runtime_error("Model primitive exceeds source buffers");
-            for (size_t j = 0; j < count; j += 3)
-            {
-                out << "f";
-                for (unsigned k = 0; k < 3; ++k)
-                {
-                    if (indices[ii + j + k] >= primitive.numVertices) throw std::runtime_error("Invalid model index");
-                    const auto v = base + vi + indices[ii + j + k];
-                    out << ' ' << v << '/' << v << '/' << v;
-                }
-                out << '\n';
-            }
-            vi += primitive.numVertices; ii += count;
-        }
-        base += vertices.size();
+        if(sub->IsPhysics()) continue;
+        unsigned p=0;
+        for(const auto& primitive:sub->OriginalPrimitives()) expected.insert(MaterialName(sub->SourceIndex(),p++,primitive.skinID));
+        staged.emplace_back(sub.get(),sub->BuildPWGeometry(groups));
     }
-    if (!out) throw std::runtime_error("Could not write OBJ");
-    return destination;
+    if(staged.empty()||groups.size()!=expected.size()) throw std::runtime_error("OBJ material layout does not match selected model");
+    for(const auto& [name,vertices]:groups) if(!expected.contains(name)) throw std::runtime_error("Unexpected material: "+name);
+    if(persist && std::filesystem::absolute(obj).lexically_normal()!=std::filesystem::absolute(destination).lexically_normal())
+    {
+        std::filesystem::create_directories(destination.parent_path());
+        auto tmp=destination; tmp+=".tmp";
+        try { std::filesystem::copy_file(obj,tmp,std::filesystem::copy_options::overwrite_existing); std::filesystem::rename(tmp,destination); }
+        catch(...) { std::error_code ec; std::filesystem::remove(tmp,ec); throw; }
+    }
+    for(auto& [sub,geometry]:staged) sub->SetPWGeometry(std::move(geometry));
+}
+void RestoreModel(graphics::L3DMesh& mesh)
+{
+    const auto path=ModelOverridePath(mesh);
+    if(path.empty()) throw std::runtime_error("No supported model override");
+    if(std::filesystem::exists(path))
+    {
+        auto backup=path; backup+=".disabled";
+        for(unsigned i=1;std::filesystem::exists(backup);++i) backup=path.string()+".disabled."+std::to_string(i);
+        std::filesystem::rename(path,backup);
+    }
+    for(const auto& sub:mesh.GetSubMeshes()) sub->RestorePWGeometry();
+}
+std::string ImportBundleTextures(const graphics::L3DMesh& mesh,const std::filesystem::path& obj)
+{
+    const auto folder=obj.parent_path()/"textures";
+    if(!std::filesystem::is_directory(folder)) throw std::runtime_error("No textures folder next to selected model");
+    auto& textures=Locator::resources::value().GetTextures();
+    std::set<uint32_t> ids;
+    for(const auto& sub:mesh.GetSubMeshes()) if(!sub->IsPhysics())
+        for(const auto& p:sub->OriginalPrimitives()) if(!mesh.GetSkins().contains(p.skinID)&&textures.Contains(p.skinID)) ids.insert(p.skinID);
+    unsigned applied=0,skipped=0,failed=0; std::string errors;
+    pack::PackFile archive; ReadPack(archive);
+    for(auto id:ids)
+    {
+        const auto file=folder/("texture_"+HexId(id)+".png");
+        auto texture=textures.Handle(id);
+        if(!texture->pwPackId||!std::filesystem::is_regular_file(file)) {++skipped;continue;}
+        Image candidate;std::string error;
+        if(!ReadPNG(file,candidate,error)) {++failed;errors+=" "+HexId(id)+": "+error;continue;}
+        bool same=false;
+        if(texture->pwReplacement)
+        {
+            Image previous;std::string unused;
+            if(ReadPNG(PackedPath(id),previous,unused))
+                same=candidate.width==previous.width&&candidate.height==previous.height&&candidate.rgba==previous.rgba;
+        }
+        else
+        {
+            const auto found=std::find_if(archive.GetTextures().begin(),archive.GetTextures().end(),[&](const auto& p){return p.second.header.id==id;});
+            if(found!=archive.GetTextures().end())
+            {
+                const auto& t=found->second;const std::string cc(t.ddsHeader.format.fourCC.data(),4);
+                if(candidate.width==t.ddsHeader.width&&candidate.height==t.ddsHeader.height)
+                    same=candidate.rgba==DecodeBC(t.ddsData,candidate.width,candidate.height,cc=="DXT1"?1:cc=="DXT3"?2:cc=="DXT5"?3:0);
+            }
+        }
+        if(same) {++skipped;continue;}
+        if(ApplyPacked(*texture,file,true,error)) ++applied;
+        else {++failed;errors+=" "+HexId(id)+": "+error;}
+    }
+    return std::to_string(applied)+" applied, "+std::to_string(skipped)+" unchanged/missing, "+std::to_string(failed)+" failed."+errors;
 }
 bool OpenLocal(const std::filesystem::path& path)
 {

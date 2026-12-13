@@ -52,6 +52,7 @@ bool L3DSubMesh::Load(const l3d::L3DFile& l3d, uint32_t meshIndex) noexcept
 	const auto& boneSpans = l3d.GetBoneSpan(meshIndex);
 
 	_flags = header.flags;
+	_sourceIndex = meshIndex;
 
 	// Count vertices and indices
 	uint32_t nVertices = 0;
@@ -224,9 +225,45 @@ bool L3DSubMesh::Load(const l3d::L3DFile& l3d, uint32_t meshIndex) noexcept
 	return true;
 }
 
+L3DSubMesh::PWGeometry L3DSubMesh::BuildPWGeometry(const pw::ObjGroups& groups) const
+{
+    if (_flags.hasBones || _flags.isPhysics) throw std::runtime_error("Only static visual submeshes can be replaced");
+    std::vector<EnhancedL3DVertex> vertices;
+    std::vector<uint16_t> indices;
+    PWGeometry result;
+    for (unsigned i=0; i<_primitives.size(); ++i)
+    {
+        auto primitive = _primitives[i];
+        const auto name = pw::MaterialName(_sourceIndex,i,primitive.skinID);
+        const auto it = groups.find(name);
+        if (it == groups.end()) throw std::runtime_error("Missing material " + name + "; retain original PW material names");
+        if (vertices.size()+it->second.size()>65535) throw std::runtime_error("Static submesh exceeds 65,535 triangle corners");
+        primitive.indicesOffset=static_cast<uint32_t>(indices.size());
+        primitive.indicesCount=static_cast<uint32_t>(it->second.size());
+        for (const auto& v:it->second)
+        {
+            indices.push_back(static_cast<uint16_t>(vertices.size()));
+            vertices.push_back({{v.p[0],v.p[1],v.p[2]},{v.uv[0],v.uv[1]},{v.n[0],v.n[1],v.n[2]},{-1,-1}});
+        }
+        result.primitives.push_back(primitive);
+    }
+    if (vertices.empty()) throw std::runtime_error("No replacement geometry");
+    VertexDecl decl;
+    decl.emplace_back(VertexAttrib::Attribute::Position, static_cast<uint8_t>(3), VertexAttrib::Type::Float);
+    decl.emplace_back(VertexAttrib::Attribute::TexCoord0, static_cast<uint8_t>(2), VertexAttrib::Type::Float);
+    decl.emplace_back(VertexAttrib::Attribute::Normal, static_cast<uint8_t>(3), VertexAttrib::Type::Float);
+    decl.emplace_back(VertexAttrib::Attribute::Indices, static_cast<uint8_t>(2), VertexAttrib::Type::Int16);
+    auto& renderer=Locator::rendererInterface::value();
+    auto vb=renderer.CreateVertexBuffer(_l3dMesh.GetDebugName()+" PW", {reinterpret_cast<const uint8_t*>(vertices.data()),vertices.size()*sizeof(vertices[0])},decl);
+    auto ib=renderer.CreateIndexBuffer(_l3dMesh.GetDebugName()+" PW", {reinterpret_cast<const uint8_t*>(indices.data()),indices.size()*sizeof(indices[0])},IndexBuffer::Type::Uint16);
+    if (!vb || !ib) throw std::runtime_error("Replacement GPU upload failed");
+    result.mesh=std::make_unique<graphics::Mesh>(std::move(vb),std::move(ib));
+    return result;
+}
+
 Mesh& L3DSubMesh::GetMesh() const
 {
-	return *_mesh;
+	return _pwMesh ? *_pwMesh : *_mesh;
 }
 
 } // namespace openblack

@@ -54,6 +54,7 @@
 #include "Input/GameActionMapInterface.h"
 #include "LHScriptX/Script.h"
 #include "Locator.h"
+#include "Resources/PWAssetExport.h"
 #include "Parsers/InfoFile.h"
 #include "Profiler.h"
 #include "Resources/Loaders.h"
@@ -591,7 +592,14 @@ bool Game::Initialize() noexcept
 	{
 		const auto meshId = static_cast<MeshId>(i);
 		meshManager.Load(meshId, resources::L3DLoader::FromBufferTag {}, k_MeshNames.at(i), mesh);
-		meshManager.Handle(resources::HashIdentifier(meshId))->SetPWPackIndex(static_cast<uint32_t>(i));
+		auto loaded = meshManager.Handle(resources::HashIdentifier(meshId));
+		loaded->SetPWPackIndex(static_cast<uint32_t>(i));
+		try
+		{
+			const auto overridePath = pw::ModelOverridePath(*loaded);
+			if (!overridePath.empty() && std::filesystem::exists(overridePath)) pw::ImportModel(*loaded, overridePath, false);
+		}
+		catch (const std::exception& ex) { SPDLOG_LOGGER_WARN(spdlog::get("game"), "PW ignored model override: {}", ex.what()); }
 		++i;
 	}
 
