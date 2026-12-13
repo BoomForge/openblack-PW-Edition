@@ -35,6 +35,7 @@
 #include "ECS/Systems/HandSystemInterface.h"
 #include "ECS/Systems/LivingActionSystemInterface.h"
 #include "EngineConfig.h"
+#include "Resources/PWVisualSettings.h"
 #include "FileSystem/FileSystemInterface.h"
 #include "Game.h"
 #include "Graphics/RendererInterface.h"
@@ -435,42 +436,82 @@ bool Gui::ShowMenu() noexcept
 				graphics.pwShadowSoftness=1.35f; graphics.pwShadowBiasScale=1.0f;
 				graphics.pwTerrainCastsShadows=false; graphics.pwShadowDebug=false;
 				graphics.pwPBR=aa&&ao>0; graphics.pwPBRStrength=wide?0.8f:0.65f; graphics.pwPBRSpecular=0.65f;
+				graphics.pwTerrainNormalSmooth=aa?1.0f:0.0f; graphics.pwSaturation=aa?0.08f:0.0f;
+				graphics.pwTemperature=0.0f; graphics.pwVignette=aa?0.06f:0.0f;
 			};
-			if (ImGui::MenuItem("Classic (no post effects)")) preset(false,0,0,0,0,0,0,false);
-			if (ImGui::MenuItem("Low (soft lighting + AA)")) preset(true,0,0.65f,0,0.25f,0,0.35f,false);
-			if (ImGui::MenuItem("Balanced (natural atmosphere)")) preset(true,0.45f,0.75f,0.38f,0.35f,0.12f,0.45f,false);
-			if (ImGui::MenuItem("Atmospheric (enhanced AO + haze)")) preset(true,0.70f,0.88f,0.60f,0.60f,0.28f,0.65f,true);
+			static std::string visualStatus;
+			const char* presets[]={"Classic","Performance","Balanced","Atmospheric","High","Ultra","Vibrant","Cinematic","Custom"};
+			if(ImGui::Combo("Visual preset",&graphics.pwVisualPreset,presets,9))
+			{
+				visualStatus.clear();
+				switch(graphics.pwVisualPreset)
+				{
+				case 0:preset(false,0,0,0,0,0,0,false);break;
+				case 1:preset(true,0,0.65f,0,0.25f,0,0.35f,false);break;
+				case 2:preset(true,0.45f,0.75f,0.38f,0.35f,0.12f,0.45f,false);break;
+				case 3:preset(true,0.70f,0.88f,0.60f,0.60f,0.28f,0.65f,true);break;
+				case 4:preset(true,0.50f,0.75f,0.40f,0.35f,0.15f,0.45f,true);
+					graphics.pwShadowQuality=3;graphics.pwShadowRange=200;graphics.pwContrast=0.30f;break;
+				case 5:preset(true,0.65f,0.82f,0.45f,0.45f,0.22f,0.50f,true);
+					graphics.pwShadowQuality=4;graphics.pwShadowRange=240;graphics.pwContrast=0.33f;break;
+				case 6:preset(true,0.50f,0.72f,0.28f,0.30f,0.20f,0.40f,true);
+					graphics.pwShadowQuality=3;graphics.pwSaturation=0.28f;graphics.pwTemperature=0.10f;graphics.pwContrast=0.35f;break;
+				case 7:preset(true,0.65f,0.80f,0.62f,0.55f,0.30f,0.55f,true);
+					graphics.pwShadowQuality=3;graphics.pwContrast=0.40f;graphics.pwTemperature=0.18f;graphics.pwVignette=0.28f;break;
+				case 8:
+					if(pw::LoadVisualSettings(graphics,pw::VisualSettingsPath(),visualStatus)) visualStatus="Custom preset loaded";
+					break;
+				}
+			}
+			if(ImGui::Button("Save as Custom"))
+			{
+				if(pw::SaveVisualSettings(graphics,pw::VisualSettingsPath(),visualStatus))
+				{graphics.pwVisualPreset=8;visualStatus="Custom saved; restored on next launch";}
+			}
+			ImGui::SameLine();
+			if(ImGui::Button("Load Custom"))
+			{
+				if(pw::LoadVisualSettings(graphics,pw::VisualSettingsPath(),visualStatus))
+				{graphics.pwVisualPreset=8;visualStatus="Custom preset loaded";}
+			}
+			if(!visualStatus.empty()) ImGui::TextWrapped("%s",visualStatus.c_str());
+			bool edited=false;
 			ImGui::Separator();
-			ImGui::Checkbox("Edge anti-aliasing (FXAA)", &graphics.pwPostAA);
-			ImGui::SliderFloat("Contact ambient occlusion", &graphics.pwContactAO, 0.0f, 1.0f, "%.2f");
-			ImGui::Checkbox("Wide AO (extra depth samples)", &graphics.pwWideAO);
-			ImGui::SliderFloat("Soft material lighting", &graphics.pwSoftLighting, 0.0f, 1.0f, "%.2f");
-			ImGui::SliderFloat("Terrain softness", &graphics.pwTerrainSoftness, 0.0f, 1.0f, "%.2f");
-			ImGui::SliderFloat("Distance haze", &graphics.pwHaze, 0.0f, 1.0f, "%.2f");
-			ImGui::SliderFloat("Haze distance", &graphics.pwHazeDistance, 50.0f, 2000.0f, "%.0f");
-			ImGui::SliderFloat("Natural colour grade", &graphics.pwColorGrade, 0.0f, 1.0f, "%.2f");
-			ImGui::SliderFloat("Highlight glow", &graphics.pwGlow, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::Checkbox("Edge anti-aliasing (FXAA)", &graphics.pwPostAA);
+			edited |= ImGui::SliderFloat("Contact ambient occlusion", &graphics.pwContactAO, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::Checkbox("Wide AO (extra depth samples)", &graphics.pwWideAO);
+			edited |= ImGui::SliderFloat("Soft material lighting", &graphics.pwSoftLighting, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Terrain softness", &graphics.pwTerrainSoftness, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Terrain normal smoothing", &graphics.pwTerrainNormalSmooth, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Distance haze", &graphics.pwHaze, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Haze distance", &graphics.pwHazeDistance, 50.0f, 2000.0f, "%.0f");
+			edited |= ImGui::SliderFloat("Natural colour grade", &graphics.pwColorGrade, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Highlight glow", &graphics.pwGlow, 0.0f, 1.0f, "%.2f");
 			ImGui::Separator();
-			ImGui::Checkbox("HDR scene + tone mapping", &graphics.pwHDR);
-			ImGui::SliderFloat("HDR exposure (EV)", &graphics.pwExposure, -2.0f, 2.0f, "%.2f");
-			ImGui::SliderFloat("Contrast", &graphics.pwContrast, -1.0f, 1.0f, "%.2f");
+			edited |= ImGui::Checkbox("HDR scene + tone mapping", &graphics.pwHDR);
+			edited |= ImGui::SliderFloat("HDR exposure (EV)", &graphics.pwExposure, -2.0f, 2.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Contrast", &graphics.pwContrast, -1.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Saturation", &graphics.pwSaturation, -1.0f, 0.6f, "%.2f");
+			edited |= ImGui::SliderFloat("Colour temperature", &graphics.pwTemperature, -1.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Vignette", &graphics.pwVignette, 0.0f, 1.0f, "%.2f");
 			ImGui::Separator();
-			const char* shadowOptions[]={"Off","Low (512)","Medium (1024)","High (2048)"};
-			ImGui::Combo("Sun shadows", &graphics.pwShadowQuality, shadowOptions, 4);
-			ImGui::Checkbox("Terrain casts shadows (experimental)", &graphics.pwTerrainCastsShadows);
-			ImGui::Checkbox("Show shadow mask (diagnostic)", &graphics.pwShadowDebug);
-			ImGui::SliderFloat("Shadow strength", &graphics.pwShadowStrength, 0.0f, 1.0f, "%.2f");
-			ImGui::SliderFloat("Shadow range", &graphics.pwShadowRange, 80.0f, 480.0f, "%.0f");
-			ImGui::SliderFloat("Shadow softness", &graphics.pwShadowSoftness, 0.5f, 3.0f, "%.2f");
-			ImGui::SliderFloat("Shadow bias", &graphics.pwShadowBiasScale, 0.5f, 4.0f, "%.2f");
+			const char* shadowOptions[]={"Off","Low (512)","Medium (1024)","High (2048, smooth)","Ultra (4096, smooth)"};
+			edited |= ImGui::Combo("Sun shadows", &graphics.pwShadowQuality, shadowOptions, 5);
+			edited |= ImGui::Checkbox("Terrain casts shadows (experimental)", &graphics.pwTerrainCastsShadows);
+			edited |= ImGui::Checkbox("Show shadow mask (diagnostic)", &graphics.pwShadowDebug);
+			edited |= ImGui::SliderFloat("Shadow strength", &graphics.pwShadowStrength, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Shadow range", &graphics.pwShadowRange, 80.0f, 480.0f, "%.0f");
+			edited |= ImGui::SliderFloat("Shadow softness", &graphics.pwShadowSoftness, 0.5f, 3.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Shadow bias", &graphics.pwShadowBiasScale, 0.5f, 4.0f, "%.2f");
 			ImGui::TextWrapped("Trees, buildings and rocks cast onto terrain. Terrain casting is optional until steep-slope artefacts are validated. Low and Classic disable shadows.");
-			ImGui::SliderFloat("Automatic surface relief", &graphics.pwSurfaceRelief, 0.0f, 1.0f, "%.2f");
-			ImGui::Checkbox("PBR material lighting", &graphics.pwPBR);
-			ImGui::SliderFloat("PBR blend", &graphics.pwPBRStrength, 0.0f, 1.0f, "%.2f");
-			ImGui::SliderFloat("Material specular", &graphics.pwPBRSpecular, 0.0f, 1.0f, "%.2f");
-			ImGui::SliderFloat("Terrain directional lighting", &graphics.pwTerrainLight, 0.0f, 1.0f, "%.2f");
-			ImGui::Checkbox("Protect shoreline from AO", &graphics.pwCoastalAOProtection);
+			edited |= ImGui::SliderFloat("Automatic surface relief", &graphics.pwSurfaceRelief, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::Checkbox("PBR material lighting", &graphics.pwPBR);
+			edited |= ImGui::SliderFloat("PBR blend", &graphics.pwPBRStrength, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Material specular", &graphics.pwPBRSpecular, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Terrain directional lighting", &graphics.pwTerrainLight, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::Checkbox("Protect shoreline from AO", &graphics.pwCoastalAOProtection);
 			ImGui::TextWrapped("HDR uses a floating-point scene target where supported. Surface relief is estimated from colour, not a true normal map. AO/haze require sampleable depth.");
+			if(edited){graphics.pwVisualPreset=8;visualStatus="Custom (unsaved) — use Save as Custom";}
 			ImGui::EndMenu();
 		}
 

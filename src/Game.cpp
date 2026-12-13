@@ -48,6 +48,7 @@
 #include "ECS/Systems/TimeSystemInterface.h"
 #include "ECS/Systems/VegetationInterface.h"
 #include "EngineConfig.h"
+#include "Resources/PWVisualSettings.h"
 #include "FileSystem/FileSystemInterface.h"
 #include "Graphics/FrameBuffer.h"
 #include "Graphics/RendererInterface.h"
@@ -107,6 +108,8 @@ Game::Game(Arguments&& args) noexcept
 	sInstance = this;
 
 	auto& config = Locator::config::emplace();
+	std::string visualError;
+	if(pw::LoadVisualSettings(config,pw::VisualSettingsPath(),visualError)) config.pwVisualPreset=8;
 	config.numFramesToSimulate = args.numFramesToSimulate;
 	config.numFramesToSimulate = args.numFramesToSimulate;
 	config.numFramesToSimulate = args.numFramesToSimulate;

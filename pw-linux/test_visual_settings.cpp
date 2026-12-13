@@ -1,0 +1,24 @@
+#include "Resources/PWVisualSettings.h"
+#include <cassert>
+#include <chrono>
+struct Config {
+#define DECL(T,K,L,H) T K{};
+PW_VISUAL_FIELDS(DECL)
+#undef DECL
+int unrelated=42;
+};
+int main(){
+    auto dir=std::filesystem::temp_directory_path()/("pw-visual-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto path=dir/"visual-custom.cfg";
+    Config a,b; a.pwShadowQuality=4;a.pwTerrainNormalSmooth=0.75f;a.pwTemperature=-0.4f;a.pwPBR=true;
+    std::string error;
+    assert(pw::SaveVisualSettings(a,path,error));
+    b.unrelated=99;
+    assert(pw::LoadVisualSettings(b,path,error));
+    assert(b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.75f&&b.pwTemperature==-0.4f&&b.pwPBR&&b.unrelated==99);
+    {std::ofstream out(path);out<<"PW_VISUAL_1\npwShadowQuality 999\npwTerrainNormalSmooth 0.3\n";}
+    assert(pw::LoadVisualSettings(b,path,error)&&b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.3f);
+    {std::ofstream out(path);out<<"PW_VISUAL_1\npwShadowQuality 1\npwTerrainNormalSmooth invalid\n";}
+    assert(!pw::LoadVisualSettings(b,path,error)&&b.pwShadowQuality==4);
+    std::filesystem::remove_all(dir);
+}
