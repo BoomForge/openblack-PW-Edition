@@ -51,6 +51,11 @@ public:
 	[[nodiscard]] const std::vector<lnd::LNDCountry>& GetCountries() const override { return _countries; }
 
 	[[nodiscard]] const graphics::Texture2d& GetAlbedoArray() const override { return *_materialArray; }
+    [[nodiscard]] unsigned PWLayerCount() const override;
+    [[nodiscard]] const std::string& PWLandscapeName() const override { return _pwLandscape; }
+    [[nodiscard]] pw::Image PWLayerImage(unsigned layer,bool original) const override;
+    [[nodiscard]] bool PWLayerReplaced(unsigned layer) const override;
+    bool PWChangeLayer(unsigned layer,const std::filesystem::path& source,PWLayerAction action,std::string& error) override;
 	[[nodiscard]] const graphics::Texture2d& GetBump() const override { return *_textureBumpMap; }
 	[[nodiscard]] const graphics::Texture2d& GetHeightMap() const override { return *_heightMap; }
 	[[nodiscard]] const graphics::FrameBuffer& GetFootprintFramebuffer() const override { return *_footprintFrameBuffer; }
@@ -64,6 +69,11 @@ public:
 
 private:
 	graphics::Texture2dUniquePtr _materialArray;
+    std::vector<uint16_t> _pwOriginalLayers;
+    std::vector<bool> _pwAppliedLayers;
+    std::string _pwLandscape;
+    std::filesystem::path PWLayerPath(unsigned layer) const;
+    graphics::Texture2dUniquePtr BuildPWArray(unsigned layer,const pw::Image* replacement,bool skip,std::vector<bool>& applied) const;
 	graphics::Texture2dUniquePtr _countryLookup;
 
 	graphics::Texture2dUniquePtr _heightMap;

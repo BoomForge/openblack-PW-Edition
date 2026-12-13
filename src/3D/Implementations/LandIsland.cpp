@@ -14,6 +14,8 @@
 #include "Resources/PWTextureOverrides.h"
 
 #include <cstring>
+#include <algorithm>
+#include <limits>
 
 #include <stdexcept>
 
@@ -134,50 +136,19 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
 	                                          glm::u16vec2(lnd::LNDMaterial::k_Width, lnd::LNDMaterial::k_Height),
 	                                          materialCount, TextureFormat::BGR5A1, Wrapping::ClampEdge, Filter::Linear);
 
-    // PW terrain overrides: common resolution, correct LND color unpacking, bounded array memory.
-    const auto pwRoot = pw::Root();
-    constexpr size_t pwBudget = 192u*1024u*1024u;
-    unsigned pwSize = 256;
-    if (materialCount > 0 && size_t(materialCount)*256*256*4 <= pwBudget)
+    // Keep original disk-derived pixels for reversible live terrain edits.
+    _pwOriginalLayers=std::move(rgba5TextureData);
+    _pwLandscape=path.stem().string();
+    _pwAppliedLayers.assign(materialCount,false);
+    try
     {
-        std::vector<pw::Image> replacements(materialCount);
-        size_t accepted = 0;
-        for (unsigned i=0; i<materialCount; ++i)
-        {
-            const auto pngPath = pwRoot / "terrain" / path.stem() / (pw::HexId(i) + ".png");
-            std::string error;
-            if (!pwRoot.empty() && pw::ReadPNG(pngPath, replacements[i], error, 1024))
-            {
-                const auto w = replacements[i].width;
-                if (w == replacements[i].height && (w==256 || w==512 || w==1024) && size_t(materialCount)*w*w*4 <= pwBudget)
-                { ++accepted; if (w>pwSize) pwSize=w; }
-                else { replacements[i] = {}; error = "Terrain PNG must be 256, 512 or 1024 square and fit array budget"; }
-            }
-            if (!error.empty()) SPDLOG_LOGGER_WARN(spdlog::get("game"), "PW ignored {}: {}", pngPath.string(), error);
-        }
-        {
-            std::vector<uint8_t> pixels;
-            const size_t pwLayerBytes = size_t(pwSize)*pwSize*4;
-            pixels.reserve(size_t(materialCount)*pwLayerBytes);
-            constexpr auto ow = lnd::LNDMaterial::k_Width;
-            constexpr auto oh = lnd::LNDMaterial::k_Height;
-            for (unsigned i=0; i<materialCount; ++i)
-            {
-                auto& image = replacements[i];
-                if (image.rgba.empty()) image = pw::ExpandTerrain(rgba5TextureData.data()+size_t(i)*ow*oh, ow, oh, pwSize);
-                if (image.width != pwSize) image = pw::ResizeRGBA(image, pwSize);
-                pixels.insert(pixels.end(), image.rgba.begin(), image.rgba.end());
-                image = {};
-            }
-            auto hd = renderer.CreateTexture2d("PW Landscape Materials", pixels, glm::u16vec2(pwSize,pwSize),
-                materialCount, TextureFormat::RGBA8, Wrapping::ClampEdge, Filter::Linear);
-            if (hd)
-            {
-                _materialArray = std::move(hd);
-                SPDLOG_LOGGER_INFO(spdlog::get("game"), "PW loaded {} terrain overrides for {} at {}px", accepted, path.stem().string(), pwSize);
-            }
-            else SPDLOG_LOGGER_WARN(spdlog::get("game"), "PW landscape GPU upload failed; using original materials");
-        }
+        std::vector<bool> applied;
+        auto hd=BuildPWArray(std::numeric_limits<unsigned>::max(),nullptr,false,applied);
+        if(hd){_materialArray=std::move(hd);_pwAppliedLayers=std::move(applied);}
+    }
+    catch(const std::exception& ex)
+    {
+        SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW landscape overrides unavailable: {}",ex.what());
     }
     const auto bumpMapResolution = glm::u16vec2(lnd::LNDBumpMap::k_Width, lnd::LNDBumpMap::k_Height);
 
@@ -312,4 +283,120 @@ std::vector<uint8_t> LandIsland::CreateHeightMap() const
 		}
 	}
 	return data;
+}
+
+unsigned LandIsland::PWLayerCount() const
+{
+    return static_cast<unsigned>(_pwOriginalLayers.size()/(lnd::LNDMaterial::k_Width*lnd::LNDMaterial::k_Height));
+}
+std::filesystem::path LandIsland::PWLayerPath(unsigned layer) const
+{
+    const auto root=pw::Root();
+    return root.empty()?std::filesystem::path{}:root/"terrain"/_pwLandscape/(pw::HexId(layer)+".png");
+}
+bool LandIsland::PWLayerReplaced(unsigned layer) const
+{
+    return layer<_pwAppliedLayers.size()&&_pwAppliedLayers[layer];
+}
+pw::Image LandIsland::PWLayerImage(unsigned layer,bool original) const
+{
+    if(layer>=PWLayerCount()) throw std::runtime_error("Terrain layer no longer available");
+    constexpr auto w=lnd::LNDMaterial::k_Width,h=lnd::LNDMaterial::k_Height;
+    if(!original&&PWLayerReplaced(layer))
+    {
+        pw::Image image;
+        std::string error;
+        if(!pw::ReadPNG(PWLayerPath(layer),image,error)||!pw::ValidTerrainDimensions(image.width,image.height))
+            throw std::runtime_error("Saved terrain PNG unavailable; reload or restore it");
+        return image.width==_materialArray->resolution.x?image:pw::ResizeRGBA(image,_materialArray->resolution.x);
+    }
+    return pw::ExpandTerrain(_pwOriginalLayers.data()+size_t(layer)*w*h,w,h,original?w:_materialArray->resolution.x);
+}
+graphics::Texture2dUniquePtr LandIsland::BuildPWArray(unsigned layer,const pw::Image* replacement,bool skip,std::vector<bool>& applied) const
+{
+    const unsigned count=PWLayerCount();
+    if(!pw::TerrainArraySize(count,256)) throw std::runtime_error("Terrain material array exceeds memory budget");
+    std::vector<pw::Image> images(count);
+    unsigned largest=256;
+    applied.assign(count,false);
+    for(unsigned i=0;i<count;++i)
+    {
+        if(i==layer&&skip) continue;
+        if(i==layer&&replacement) images[i]=*replacement;
+        else
+        {
+            const auto path=PWLayerPath(i);
+            std::string error;
+            if(!path.empty()) pw::ReadPNG(path,images[i],error);
+            if(!error.empty()) SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW ignored {}: {}",path.string(),error);
+        }
+        if(!pw::ValidTerrainDimensions(images[i].width,images[i].height)){images[i]={};continue;}
+        largest=std::max(largest,images[i].width);
+        const auto cap=pw::TerrainArraySize(count,images[i].width);
+        if(images[i].width>cap) images[i]=pw::ResizeRGBA(images[i],cap);
+        applied[i]=true;
+    }
+    const unsigned size=pw::TerrainArraySize(count,largest);
+    std::vector<uint8_t> pixels;
+    pixels.reserve(size_t(count)*size*size*4);
+    constexpr auto w=lnd::LNDMaterial::k_Width,h=lnd::LNDMaterial::k_Height;
+    for(unsigned i=0;i<count;++i)
+    {
+        auto& image=images[i];
+        if(!applied[i]) image=pw::ExpandTerrain(_pwOriginalLayers.data()+size_t(i)*w*h,w,h,size);
+        else if(image.width!=size) image=pw::ResizeRGBA(image,size);
+        pixels.insert(pixels.end(),image.rgba.begin(),image.rgba.end());
+        image={};
+    }
+    return Locator::rendererInterface::value().CreateTexture2d("PW Landscape Materials",pixels,glm::u16vec2(size,size),
+        static_cast<uint16_t>(count),TextureFormat::RGBA8,Wrapping::ClampEdge,Filter::Linear);
+}
+bool LandIsland::PWChangeLayer(unsigned layer,const std::filesystem::path& source,PWLayerAction action,std::string& error)
+{
+    std::filesystem::path temp;
+    try
+    {
+        if(layer>=PWLayerCount()) throw std::runtime_error("Terrain layer no longer available");
+        const auto dest=PWLayerPath(layer);
+        if(dest.empty()) throw std::runtime_error("Texture override directory is not configured");
+        pw::Image image;
+        const bool restore=action==PWLayerAction::Restore;
+        if(!restore)
+        {
+            auto input=action==PWLayerAction::Reload?dest:source;
+            if(input.empty()) throw std::runtime_error("Select a PNG file");
+            if(action==PWLayerAction::Import&&std::filesystem::absolute(input).lexically_normal()!=std::filesystem::absolute(dest).lexically_normal())
+            {
+                if(!std::filesystem::is_regular_file(input)||std::filesystem::file_size(input)>64u*1024u*1024u)
+                    throw std::runtime_error("PNG is missing or too large");
+                std::filesystem::create_directories(dest.parent_path());
+                temp=dest;temp+=".pw-import.tmp";
+                std::filesystem::remove(temp);
+                std::filesystem::copy_file(input,temp);
+                input=temp;
+            }
+            if(!pw::ReadPNG(input,image,error)) throw std::runtime_error(error.empty()?"PNG not found":error);
+            if(!pw::ValidTerrainDimensions(image.width,image.height)) throw std::runtime_error("Terrain PNG must be square, 64 to 2048 pixels");
+        }
+        std::vector<bool> applied;
+        auto candidate=BuildPWArray(layer,restore?nullptr:&image,restore,applied);
+        if(!candidate) throw std::runtime_error("Terrain GPU upload failed; previous array retained");
+        if(!temp.empty()) std::filesystem::rename(temp,dest);
+        if(restore&&std::filesystem::exists(dest))
+        {
+            auto backup=dest;backup+=".disabled";
+            for(unsigned i=1;std::filesystem::exists(backup);++i) backup=dest.string()+".disabled."+std::to_string(i);
+            std::filesystem::rename(dest,backup);
+        }
+        _materialArray=std::move(candidate);
+        _pwAppliedLayers=std::move(applied);
+        error.clear();
+        return true;
+    }
+    catch(const std::exception& ex)
+    {
+        std::error_code ec;
+        if(!temp.empty()) std::filesystem::remove(temp,ec);
+        error=ex.what();return false;
+    }
 }

@@ -32,6 +32,7 @@ protected:
 
 private:
 	entt::id_type _selectedTexture {};
+    int _terrainLayer=-1;
 	PWTexturePanel _panel;
 	struct Entry { entt::id_type id; std::string label; std::string category; };
 	std::vector<Entry> _catalog;

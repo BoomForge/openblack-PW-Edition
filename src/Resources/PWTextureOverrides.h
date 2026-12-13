@@ -25,6 +25,16 @@ inline std::filesystem::path Root() {
     const char* p=std::getenv("PW_TEXTURE_ROOT");
     return p && *p ? std::filesystem::path(p) : std::filesystem::path{};
 }
+inline constexpr bool ValidTerrainDimensions(unsigned w,unsigned h) noexcept {
+    return w==h && w>=64 && w<=2048;
+}
+inline constexpr unsigned TerrainArraySize(size_t count,unsigned largest) noexcept {
+    constexpr size_t budget=192u*1024u*1024u;
+    if(!count||count>budget/(256u*256u*4u)) return 0;
+    if(largest>512&&count<=budget/(1024u*1024u*4u)) return 1024;
+    if(largest>256&&count<=budget/(512u*512u*4u)) return 512;
+    return 256;
+}
 std::filesystem::path PackedPath(uint32_t id);
 std::filesystem::path OverridePath(const openblack::graphics::Texture2d& texture);
 bool ApplyTexture(openblack::graphics::Texture2d& original,const std::filesystem::path& source,bool persist,std::string& error);

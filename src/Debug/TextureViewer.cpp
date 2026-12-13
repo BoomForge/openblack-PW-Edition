@@ -14,6 +14,7 @@
 #include <set>
 #include <tuple>
 #include "3D/L3DMesh.h"
+#include "3D/LandIslandInterface.h"
 #include "3D/L3DSubMesh.h"
 #include "Resources/PWAssetExport.h"
 #include <imgui_stdlib.h>
@@ -72,6 +73,23 @@ void TextureViewer::Draw() noexcept
     ImGui::SameLine();
     ImGui::Text("%zu textures", _catalog.size());
     ImGui::BeginChild("folders", ImVec2(275, 0), ImGuiChildFlags_Borders);
+    if(Locator::terrainSystem::has_value())
+    {
+        const auto& island=Locator::terrainSystem::value();
+        const auto title="Active terrain layers ("+std::to_string(island.PWLayerCount())+")";
+        if(ImGui::TreeNode(title.c_str()))
+        {
+            for(unsigned i=0;i<island.PWLayerCount();++i)
+            {
+                const auto name="Layer "+pw::HexId(i)+(island.PWLayerReplaced(i)?" [edited]":"");
+                if(!_filter.PassFilter(name.c_str())) continue;
+                ImGui::PushID(static_cast<int>(i));
+                if(ImGui::Selectable(name.c_str(),_terrainLayer==static_cast<int>(i))) _terrainLayer=static_cast<int>(i);
+                ImGui::PopID();
+            }
+            ImGui::TreePop();
+        }
+    }
     static constexpr const char* categories[] = {"UI", "Landscape", "Nature", "Buildings", "Characters & creatures", "Effects", "Shared", "Unsorted"};
     for (const auto* category : categories)
     {
@@ -87,7 +105,7 @@ void TextureViewer::Draw() noexcept
             {
                 if (entry.category != category || !_filter.PassFilter(entry.label.c_str())) continue;
                 ImGui::PushID(static_cast<int>(entry.id));
-                if (ImGui::Selectable(entry.label.c_str(), _selectedTexture == entry.id)) _selectedTexture = entry.id;
+                if (ImGui::Selectable(entry.label.c_str(), _terrainLayer<0 && _selectedTexture == entry.id)) { _selectedTexture = entry.id; _terrainLayer=-1; }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", entry.label.c_str());
                 ImGui::PopID();
             }
@@ -98,8 +116,9 @@ void TextureViewer::Draw() noexcept
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginChild("viewer", ImVec2(0, 0));
-    if (textures.Contains(_selectedTexture)) _panel.Draw(_selectedTexture);
-    else ImGui::TextWrapped("Select a texture from a category. Folders use asset names and model references; terrain arrays are not yet listed.");
+    if(_terrainLayer>=0&&Locator::terrainSystem::has_value()&&static_cast<unsigned>(_terrainLayer)<Locator::terrainSystem::value().PWLayerCount()) _panel.DrawTerrain(static_cast<unsigned>(_terrainLayer));
+    else if (textures.Contains(_selectedTexture)) _panel.Draw(_selectedTexture);
+    else ImGui::TextWrapped("Select a texture from a category. Use Active terrain layers for rendered ground materials; legacy raw textures may not be sampled by the renderer.");
     ImGui::EndChild();
 }
 void TextureViewer::Update() noexcept { _panel.Update(); }

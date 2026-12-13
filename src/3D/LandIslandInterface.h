@@ -11,14 +11,17 @@
 
 #include <filesystem>
 #include <vector>
+#include <string>
 
 #include <entt/core/hashed_string.hpp>
 #include <glm/mat4x4.hpp>
 
 #include "Extent.h"
 
+namespace pw { struct Image; }
 namespace openblack
 {
+enum class PWLayerAction { Import, Reload, Restore };
 class LandBlock;
 namespace graphics
 {
@@ -47,6 +50,11 @@ public:
 	[[nodiscard]] virtual const std::vector<lnd::LNDCountry>& GetCountries() const = 0;
 
 	[[nodiscard]] virtual const graphics::Texture2d& GetAlbedoArray() const = 0;
+    [[nodiscard]] virtual unsigned PWLayerCount() const = 0;
+    [[nodiscard]] virtual const std::string& PWLandscapeName() const = 0;
+    [[nodiscard]] virtual pw::Image PWLayerImage(unsigned layer,bool original) const = 0;
+    [[nodiscard]] virtual bool PWLayerReplaced(unsigned layer) const = 0;
+    virtual bool PWChangeLayer(unsigned layer,const std::filesystem::path& source,PWLayerAction action,std::string& error) = 0;
 	[[nodiscard]] virtual const graphics::Texture2d& GetBump() const = 0;
 	[[nodiscard]] virtual const graphics::Texture2d& GetHeightMap() const = 0;
 	[[nodiscard]] virtual const graphics::FrameBuffer& GetFootprintFramebuffer() const = 0;

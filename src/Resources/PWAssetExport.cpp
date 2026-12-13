@@ -3,6 +3,7 @@
 #include "PWBCDecode.h"
 #include "PWTextureOverrides.h"
 #include "3D/L3DMesh.h"
+#include "3D/LandIslandInterface.h"
 #include "3D/L3DSubMesh.h"
 #include "Resources/ResourcesInterface.h"
 #include "PWObjImport.h"
@@ -113,6 +114,14 @@ std::string Category(std::string_view name)
     if (has({"animal","creature","tiger","lion","cow","horse","sheep","wolf","villager","person","human","hand","bird"})) return "Characters & creatures";
     if (has({"spell","miracle","magic","fire","smoke","spark","particle","glow"})) return "Effects";
     return "Unsorted";
+}
+std::filesystem::path ExportTerrainLayer(unsigned layer,bool original)
+{
+    auto& island=Locator::terrainSystem::value();
+    const auto image=island.PWLayerImage(layer,original);
+    const auto destination=Unique(ExportRoot()/"textures"/"Landscape",island.PWLandscapeName()+"_layer_"+HexId(layer)+(original?"_original":"_current"),".png");
+    SavePNG(destination,image.width,image.height,image.rgba);
+    return destination;
 }
 std::filesystem::path ExportTexture(const openblack::graphics::Texture2d& texture, bool original)
 {
