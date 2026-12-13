@@ -76,7 +76,7 @@ std::vector<uint8_t> ModelBytes(const graphics::L3DMesh& mesh)
         auto stream = fs.Open(path, filesystem::Stream::Mode::Read);
         if (!stream || stream->Size() < sizeof(uint32_t)) throw std::runtime_error("Invalid compressed model");
         uint32_t size = 0;
-        stream->Read(&size, sizeof(size));
+        stream->Read(&size);
         if (!size || size > 128u * 1024u * 1024u) throw std::runtime_error("Model exceeds export limit");
         std::vector<uint8_t> data(stream->Size() - sizeof(uint32_t));
         stream->Read(data.data(), data.size());
