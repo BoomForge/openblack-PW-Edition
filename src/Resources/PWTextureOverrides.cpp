@@ -112,7 +112,7 @@ bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem
             throw std::runtime_error("PNG must be between 1 and 2048 pixels on each axis");
         auto replacement = Locator::rendererInterface::value().CreateTexture2d(
             original.name, image.rgba, glm::u16vec2(image.width, image.height), 1, TextureFormat::RGBA8,
-            Wrapping::Repeat, Filter::Linear);
+            Wrapping::Repeat, Filter::LinearMipmap);
         if (!replacement) throw std::runtime_error("GPU texture upload failed");
         std::shared_ptr<Texture2d> candidate(std::move(replacement));
         if (!temporary.empty()) std::filesystem::rename(temporary, destination);

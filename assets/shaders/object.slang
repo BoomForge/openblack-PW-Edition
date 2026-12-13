@@ -57,6 +57,11 @@ float4 fragmentMain(VOut input) : SV_Target
     float ambient = brightness * 0.25 + 0.25;
     float3 lightDirection = normalize(float4(-4000, 1300, -1435, 1) - input.worldPosition).xyz;
     float lighting = ambient + brightness * max(dot(input.normal, lightDirection), 0.0) * 0.75;
+    // Gentle wrapped diffuse reduces the hard contrast of legacy polygon lighting.
+    float3 normal = input.normal * rsqrt(max(dot(input.normal, input.normal), 0.000001));
+    float wrapped = saturate((dot(normal, lightDirection) + 0.45) / 1.45);
+    float soft = 0.33 + brightness * (0.24 + 0.48 * wrapped);
+    lighting = lerp(lighting, soft, saturate(skyAlphaThreshold.z));
     float4 color = diffuseTexture.Sample(input.uv);
     if (color.a <= skyAlphaThreshold.y)
         discard;

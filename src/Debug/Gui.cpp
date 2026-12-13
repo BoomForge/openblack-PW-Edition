@@ -419,6 +419,20 @@ bool Gui::ShowMenu() noexcept
 			ImGui::EndMenu();
 		}
 
+		if (ImGui::BeginMenu("Graphics"))
+		{
+			auto& graphics = Locator::config::value();
+			if (ImGui::MenuItem("Classic (no post effects)")) { graphics.pwPostAA=false; graphics.pwContactAO=0; graphics.pwSoftLighting=0; }
+			if (ImGui::MenuItem("Low (soft lighting + AA)")) { graphics.pwPostAA=true; graphics.pwContactAO=0; graphics.pwSoftLighting=0.65f; }
+			if (ImGui::MenuItem("Balanced (soft lighting + AO + AA)")) { graphics.pwPostAA=true; graphics.pwContactAO=0.35f; graphics.pwSoftLighting=0.65f; }
+			ImGui::Separator();
+			ImGui::Checkbox("Edge anti-aliasing (FXAA)", &graphics.pwPostAA);
+			ImGui::SliderFloat("Contact ambient occlusion", &graphics.pwContactAO, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat("Soft material lighting", &graphics.pwSoftLighting, 0.0f, 1.0f, "%.2f");
+			ImGui::TextWrapped("AO requires sampleable depth. Classic bypasses the post-processing pass.");
+			ImGui::EndMenu();
+		}
+
 		if (ImGui::BeginMenu("Capture"))
 		{
 			if (ImGui::Button("Capture"))

@@ -52,6 +52,9 @@
 #include "Texture2d.h"
 #include "VertexBuffer.h"
 #include "Resources/PWAutoLOD.h"
+#include "Resources/PWMipChain.h"
+#include "EngineConfig.h"
+#include "generated/shaders/post.slang.spv.h"
 #include "generated/shaders/footprint.slang.spv.h"
 #include "generated/shaders/line.slang.spv.h"
 #include "generated/shaders/object.slang.spv.h"
@@ -498,6 +501,9 @@ std::unique_ptr<RendererInterface> RendererSdl3Gpu::Create(bool vsync) noexcept
 	{
 		return nullptr;
 	}
+	renderer->_postPipeline=CreatePipeline(renderer->_gpuDevice.get(),mainColorFormat,k_PostVertexShaderCreateInfo,
+	    k_PostFragmentShaderCreateInfo,k_PostVertexInputStateByVertex);
+	if(!renderer->_postPipeline) SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"PW post-processing unavailable; using direct rendering");
 	return renderer;
 }
 
@@ -510,6 +516,8 @@ RendererSdl3Gpu::RendererSdl3Gpu(std::unique_ptr<SDL_GPUDevice, SdlGpuDeleter>&&
 
 RendererSdl3Gpu::~RendererSdl3Gpu() noexcept
 {
+	_postScene.reset();
+	if(_postPipeline) SDL_ReleaseGPUGraphicsPipeline(_gpuDevice.get(),_postPipeline);
 	for (auto* fence : _pendingUploads)
 	{
 		SDL_ReleaseGPUFence(_gpuDevice.get(), fence);
@@ -534,10 +542,13 @@ bool RendererSdl3Gpu::ResizeDepthStencil(glm::uvec2 resolution) noexcept
 	{
 		return true;
 	}
-	const SDL_GPUTextureCreateInfo info {
+	const auto format=GetSupportedDepthStencilFormat(_gpuDevice.get(),TextureFormat::Depth24Stencil8);
+	const auto sampledUsage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+	const bool sampleable=SDL_GPUTextureSupportsFormat(_gpuDevice.get(),format,SDL_GPU_TEXTURETYPE_2D,sampledUsage);
+	SDL_GPUTextureCreateInfo info {
 	    .type = SDL_GPU_TEXTURETYPE_2D,
-	    .format = GetSupportedDepthStencilFormat(_gpuDevice.get(), TextureFormat::Depth24Stencil8),
-	    .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
+	    .format = format,
+	    .usage = sampleable ? sampledUsage : SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
 	    .width = resolution.x,
 	    .height = resolution.y,
 	    .layer_count_or_depth = 1,
@@ -545,6 +556,13 @@ bool RendererSdl3Gpu::ResizeDepthStencil(glm::uvec2 resolution) noexcept
 	    .sample_count = SDL_GPU_SAMPLECOUNT_1,
 	};
 	auto* texture = SDL_CreateGPUTexture(_gpuDevice.get(), &info);
+	bool sampled=sampleable;
+	if(!texture && sampleable)
+	{
+		info.usage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		texture=SDL_CreateGPUTexture(_gpuDevice.get(),&info);
+		sampled=false;
+	}
 	if (texture == nullptr)
 	{
 		SPDLOG_LOGGER_ERROR(spdlog::get("graphics"), "Failed to create main depth/stencil target: {}", SDL_GetError());
@@ -556,6 +574,7 @@ bool RendererSdl3Gpu::ResizeDepthStencil(glm::uvec2 resolution) noexcept
 		SDL_ReleaseGPUTexture(_gpuDevice.get(), _depthStencil);
 	}
 	_depthStencil = texture;
+	_depthSampleable=sampled;
 	_depthStencilResolution = resolution;
 	return true;
 }
@@ -723,13 +742,48 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		}
 	}
 	const bool capture = _screenshotPath.has_value();
+	auto* output=capture?screenshotTexture.get():swapchainTexture;
+	const auto& config=Locator::config::value();
+	const float ao=_depthSampleable?std::clamp(config.pwContactAO,0.0f,1.0f):0.0f;
+	bool post=_postPipeline&&!mainDesc.frameBuffer&&(config.pwPostAA||ao>0.001f)&&resolution.x<=65535&&resolution.y<=65535;
+	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution))
+	{
+		_postScene=CreateFrameBuffer("PW scene color",glm::u16vec2(resolution),
+		    fromSdl(SDL_GetGPUSwapchainTextureFormat(_gpuDevice.get(),reinterpret_cast<SDL_Window*>(window.GetHandle()))),std::nullopt);
+	}
+	if(post&&!_postScene) post=false;
+	if(!post) _postScene.reset();
 	{
 		auto section = profiler.BeginScoped(Profiler::Stage::MainPass);
-		if (!DrawPass(mainDesc, cmdBufferMain, capture ? screenshotTexture.get() : swapchainTexture, _depthStencil))
+		if (!DrawPass(mainDesc,cmdBufferMain,post?toSdl(_postScene->colorAttachment):output,_depthStencil))
 		{
 			SDL_SubmitGPUCommandBuffer(cmdBufferMain);
 			return;
 		}
+	}
+	if(post)
+	{
+		const SDL_GPUColorTargetInfo target{.texture=output,.load_op=SDL_GPU_LOADOP_DONT_CARE,.store_op=SDL_GPU_STOREOP_STORE};
+		auto* pass=SDL_BeginGPURenderPass(cmdBufferMain,&target,1,nullptr);
+		if(!pass)
+		{
+			SPDLOG_LOGGER_ERROR(spdlog::get("graphics"),"PW post pass failed: {}",SDL_GetError());
+			SDL_SubmitGPUCommandBuffer(cmdBufferMain);
+			return;
+		}
+		const SDL_GPUTextureSamplerBinding bindings[2]={
+		    {toSdl(_postScene->colorAttachment),toSdl(_postScene->colorSampler)},
+		    {_depthSampleable?_depthStencil:toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)}
+		};
+		SDL_BindGPUFragmentSamplers(pass,0,bindings,2);
+		const auto& proj=drawDesc.camera->GetProjectionMatrix();
+		const std::array<glm::vec4,2> settings{{
+		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
+		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]}
+		}};
+		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
+		DrawGeometry(pass,_postPipeline,*_spriteQuad);
+		SDL_EndGPURenderPass(pass);
 	}
 
 	if (!capture)
@@ -1289,7 +1343,7 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			const SDL_GPUTextureSamplerBinding diffuse {toSdl(texture->handle), toSdl(texture->samplerHandle)};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, &diffuse, 1);
 			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType(),
-			                          primitive.thresholdAlpha ? primitive.alphaCutoutThreshold : 0.0f, 0, 0};
+			                          primitive.thresholdAlpha ? primitive.alphaCutoutThreshold : 0.0f, Locator::config::value().pwSoftLighting, 0};
 			SDL_PushGPUFragmentUniformData(commandBuffer, 0, &skyAlpha, sizeof(skyAlpha));
 			const auto pipelineIndex = static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);
 			SDL_BindGPUGraphicsPipeline(renderPass, pipelines.at(pipelineIndex));
@@ -1586,6 +1640,13 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 		bytesPerLayer = SDL_CalculateGPUTextureFormatSize(sdlFormat, resolution.x, resolution.y, 1);
 		memory = decoded;
 	}
+	pw::MipChain mipChain;
+	if(filter==Filter::LinearMipmap&&layers==1&&format==TextureFormat::RGBA8&&resolution.x<=2048&&resolution.y<=2048)
+	{
+		mipChain=pw::BuildRGBA8MipChain(memory,resolution.x,resolution.y);
+		if(!mipChain.levels.empty()) memory=mipChain.pixels;
+	}
+	const uint32_t levels=std::max(1u,static_cast<uint32_t>(mipChain.levels.size()));
 	const SDL_GPUTextureCreateInfo info = {
 	    .type = textureType,
 	    .format = sdlFormat,
@@ -1593,7 +1654,7 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 	    .width = resolution.x,
 	    .height = resolution.y,
 	    .layer_count_or_depth = layers,
-	    .num_levels = 1,
+	    .num_levels = levels,
 	    .sample_count = SDL_GPU_SAMPLECOUNT_1,
 	};
 	GpuTexture texture {SDL_CreateGPUTexture(_gpuDevice.get(), &info), {_gpuDevice.get()}};
@@ -1605,9 +1666,11 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 	const SDL_GPUSamplerCreateInfo samplerInfo = {
 	    .min_filter = toSdl(filter),
 	    .mag_filter = toSdl(filter),
+	    .mipmap_mode = levels>1?SDL_GPU_SAMPLERMIPMAPMODE_LINEAR:SDL_GPU_SAMPLERMIPMAPMODE_NEAREST,
 	    .address_mode_u = toSdl(wrapping),
 	    .address_mode_v = toSdl(wrapping),
 	    .address_mode_w = toSdl(wrapping),
+	    .max_lod = static_cast<float>(levels-1),
 	};
 	GpuSampler sampler {SDL_CreateGPUSampler(_gpuDevice.get(), &samplerInfo), {_gpuDevice.get()}};
 	if (!sampler)
@@ -1649,6 +1712,13 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 		location.offset = i * bytesPerLayer;
 		region.layer = i;
 		SDL_UploadToGPUTexture(copyPass, &location, &region, false);
+	}
+	for(uint32_t level=1;level<levels;++level)
+	{
+		const auto& mip=mipChain.levels[level];
+		location.offset=static_cast<uint32_t>(mip.offset);
+		region.layer=0;region.mip_level=level;region.w=mip.w;region.h=mip.h;
+		SDL_UploadToGPUTexture(copyPass,&location,&region,false);
 	}
 	SDL_EndGPUCopyPass(copyPass);
 	if (!SubmitUpload(commandBuffer))

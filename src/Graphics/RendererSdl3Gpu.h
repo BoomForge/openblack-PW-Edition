@@ -117,6 +117,9 @@ private:
 	std::map<entt::id_type, uint32_t> _entityBoneOffsets;
 	Texture2dUniquePtr _whiteTexture;
 	SDL_GPUTexture* _depthStencil {};
+	bool _depthSampleable {};
+	SDL_GPUGraphicsPipeline* _postPipeline {};
+	std::unique_ptr<FrameBuffer> _postScene;
 	glm::uvec2 _depthStencilResolution {};
 	mutable std::deque<SDL_GPUFence*> _pendingUploads;
 };

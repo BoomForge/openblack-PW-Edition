@@ -142,6 +142,7 @@ enum class Filter : uint8_t
 {
 	Nearest,
 	Linear,
+	LinearMipmap,
 };
 
 enum class Wrapping : uint8_t

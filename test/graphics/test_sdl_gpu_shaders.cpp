@@ -14,10 +14,14 @@
 
 #include "generated/shaders/footprint.slang.spv.h"
 #include "generated/shaders/line.slang.spv.h"
+#include "generated/shaders/post.slang.spv.h"
 #include "generated/shaders/sky.slang.spv.h"
 #include "generated/shaders/sprite.slang.spv.h"
 #include "generated/shaders/vegetation.slang.spv.h"
 
+static_assert(k_PostVertexBufferDescriptionByVertex.pitch == 8);
+static_assert(k_PostFragmentShaderCreateInfo.num_samplers == 2);
+static_assert(k_PostFragmentShaderCreateInfo.num_uniform_buffers == 1);
 static_assert(k_SkyVertexBufferDescriptionByVertex.pitch == 36);
 static_assert(k_SkyVertexAttributes[3].offset == 32);
 static_assert(k_SpriteVertexBufferDescriptionByVertex.pitch == 8);
@@ -111,7 +115,8 @@ int main()
 	                                      k_VegetationFragmentShaderCreateInfo, k_VegetationVertexInputStateByVertex);
 	const bool lines = CheckPipeline(device, "lines", k_LineVertexShaderCreateInfo, k_LineFragmentShaderCreateInfo,
 	                                 k_LineVertexInputStateByVertex, SDL_GPU_PRIMITIVETYPE_LINELIST);
+	const bool post=CheckPipeline(device,"post",k_PostVertexShaderCreateInfo,k_PostFragmentShaderCreateInfo,k_PostVertexInputStateByVertex);
 	SDL_DestroyGPUDevice(device);
 	SDL_Quit();
-	return sky && sprite && footprint && vegetation && lines ? EXIT_SUCCESS : EXIT_FAILURE;
+	return sky && sprite && footprint && vegetation && lines && post ? EXIT_SUCCESS : EXIT_FAILURE;
 }
