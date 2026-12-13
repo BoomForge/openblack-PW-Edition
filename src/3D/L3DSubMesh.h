@@ -62,10 +62,12 @@ public:
 	[[nodiscard]] const std::vector<Primitive>& GetPrimitives() const { return _pwMesh ? _pwPrimitives : _primitives; }
 	[[nodiscard]] const std::vector<Primitive>& OriginalPrimitives() const { return _primitives; }
 	[[nodiscard]] uint32_t SourceIndex() const { return _sourceIndex; }
-	struct PWGeometry { std::unique_ptr<graphics::Mesh> mesh; std::vector<Primitive> primitives; };
+	struct PWUVTriangle { uint32_t skinID; std::array<std::array<float,2>,3> uv; };
+	struct PWGeometry { std::unique_ptr<graphics::Mesh> mesh; std::vector<Primitive> primitives; std::vector<PWUVTriangle> uvPreview; };
+	[[nodiscard]] const std::vector<PWUVTriangle>& PWUVPreview() const { return _pwUVPreview; }
 	PWGeometry BuildPWGeometry(const pw::ObjGroups& groups) const;
-	void SetPWGeometry(PWGeometry geometry) { _pwMesh = std::move(geometry.mesh); _pwPrimitives = std::move(geometry.primitives); }
-	void RestorePWGeometry() { _pwMesh.reset(); _pwPrimitives.clear(); }
+	void SetPWGeometry(PWGeometry geometry) { _pwMesh = std::move(geometry.mesh); _pwPrimitives = std::move(geometry.primitives); _pwUVPreview = std::move(geometry.uvPreview); }
+	void RestorePWGeometry() { _pwMesh.reset(); _pwPrimitives.clear(); _pwUVPreview.clear(); }
 	[[nodiscard]] bool HasPWGeometry() const { return bool(_pwMesh); }
 
 private:
@@ -76,6 +78,7 @@ private:
 	std::unique_ptr<graphics::Mesh> _mesh;
 	std::unique_ptr<graphics::Mesh> _pwMesh;
 	std::vector<Primitive> _pwPrimitives;
+	std::vector<PWUVTriangle> _pwUVPreview;
 	uint32_t _sourceIndex = 0;
 	std::vector<Primitive> _primitives;
 

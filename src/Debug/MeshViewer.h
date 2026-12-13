@@ -68,7 +68,11 @@ private:
 	std::filesystem::path _exportedModel;
 	std::string _exportStatus;
 	std::string _importPath;
-	enum class ImportAction { Geometry, Textures, Restore };
+	enum class ImportAction { Geometry, Textures, Both, Restore };
+	struct ObjDialogState;
+	std::shared_ptr<ObjDialogState> _objDialog;
+	void BrowseOBJ();
+	bool _showImportedUVs {false}, _previewAllLODs {false};
 	std::optional<ImportAction> _importAction;
 	entt::id_type _importMesh {};
 	std::string _queuedImport;

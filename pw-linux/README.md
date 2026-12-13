@@ -24,3 +24,6 @@ Export OBJ + textures produces a unique folder containing OBJ, MTL, textures/tex
 
 ## Packed object PNG dimensions
 Packed object replacements now accept any positive width and height up to 2048 pixels each, including non-power-of-two images and aspect ratios different from the original. The UV mapping and PNG pixels/alpha are not changed. The editor warns about changed aspect ratios because the artwork may stretch or misalign if atlas positions differ. Terrain arrays retain their separate square-size restrictions. Existing originals and exports remain untouched.
+
+## UV round-trip inspection
+Browse edited OBJ selects the actual Blender export. Import edited OBJ + UVs live changes geometry/UVs only; Import OBJ + bundle textures applies both sequentially. The model viewer reports active imported submeshes and the exact source path. Under a selected material, Inspect imported UV layout overlays sampled imported UV triangles on the current texture. Whole model preview uses the same normal LOD filter as the world; enable Show all LODs / debug geometry for inspection. Preserve OBJ material names and export the edited active UV layer. Restoring geometry does not restore shared texture overrides.

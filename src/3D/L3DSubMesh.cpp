@@ -245,6 +245,9 @@ L3DSubMesh::PWGeometry L3DSubMesh::BuildPWGeometry(const pw::ObjGroups& groups) 
             indices.push_back(static_cast<uint16_t>(vertices.size()));
             vertices.push_back({{v.p[0],v.p[1],v.p[2]},{v.uv[0],v.uv[1]},{v.n[0],v.n[1],v.n[2]},{-1,-1}});
         }
+        // Sample exactly the UVs uploaded to the replacement vertex buffer, not the original mesh.
+        for (size_t j=0; j+2<it->second.size() && result.uvPreview.size()<4096; j+=3)
+            result.uvPreview.push_back({primitive.skinID, {it->second[j].uv,it->second[j+1].uv,it->second[j+2].uv}});
         result.primitives.push_back(primitive);
     }
     if (vertices.empty()) throw std::runtime_error("No replacement geometry");

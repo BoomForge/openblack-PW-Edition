@@ -19,7 +19,8 @@
 #include "Resources/PWAssetExport.h"
 #include "Input/GameActionMapInterface.h"
 
-#include <SDL3/SDL_events.h>
+#include <SDL3/SDL.h>
+#include <mutex>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/euler_angles.hpp>
@@ -58,6 +59,30 @@ MeshViewer::MeshViewer() noexcept
 }
 
 MeshViewer::~MeshViewer() noexcept = default;
+
+struct MeshViewer::ObjDialogState
+{
+    std::mutex mutex;
+    bool done = false;
+    entt::id_type mesh {};
+    std::string path;
+};
+
+void MeshViewer::BrowseOBJ()
+{
+    if (_objDialog) return;
+    _objDialog=std::make_shared<ObjDialogState>();
+    _objDialog->mesh=_selectedMesh;
+    static const SDL_DialogFileFilter filters[]={{"OBJ models","obj"}};
+    auto* context=new std::shared_ptr<ObjDialogState>(_objDialog);
+    SDL_ShowOpenFileDialog([](void* userdata,const char* const* list,int) {
+        std::unique_ptr<std::shared_ptr<ObjDialogState>> owner(static_cast<std::shared_ptr<ObjDialogState>*>(userdata));
+        auto& state=**owner;
+        std::lock_guard lock(state.mutex);
+        if(list && list[0]) state.path=list[0];
+        state.done=true;
+    },context,SDL_GetKeyboardFocus(),filters,1,nullptr,false);
+}
 
 void MeshViewer::Draw() noexcept
 {
@@ -126,6 +151,10 @@ void MeshViewer::Draw() noexcept
 	ImGui::Checkbox("Whole model preview", &_wholeModel);
 	ImGui::SameLine();
 	if (ImGui::Button("Frame model")) _frameModel = true;
+	if (_wholeModel) ImGui::Checkbox("Show all LODs / debug geometry", &_previewAllLODs);
+	const auto importedCount=std::count_if(mesh->GetSubMeshes().begin(),mesh->GetSubMeshes().end(),
+	    [](const auto& sub){return sub->HasPWGeometry();});
+	ImGui::Text("Active geometry: %s (%zu replacement submeshes)", importedCount ? "Imported OBJ" : "Original L3D", static_cast<size_t>(importedCount));
 	ImGui::Separator();
 
 	ImGui::Columns(2, nullptr, false);
@@ -207,9 +236,11 @@ void MeshViewer::Draw() noexcept
 	auto queueImport = [&](ImportAction action) { _importAction=action; _importMesh=_selectedMesh; _queuedImport=_importPath; };
 	if (!pw::ModelOverridePath(*mesh).empty())
 	{
-		if (ImGui::Button("Import edited OBJ live")) queueImport(ImportAction::Geometry);
+		if (ImGui::Button("Browse edited OBJ...")) BrowseOBJ();
+		if (ImGui::Button("Import edited OBJ + UVs live")) queueImport(ImportAction::Geometry);
+		if (ImGui::Button("Import OBJ + bundle textures")) queueImport(ImportAction::Both);
 		if (ImGui::Button("Restore original model")) queueImport(ImportAction::Restore);
-		ImGui::TextWrapped("Visual geometry only; retain PW material names, triangulate, preserve scale and origin. Original collision remains.");
+		ImGui::TextWrapped("Select the OBJ actually exported from Blender, with UV coordinates, normals, triangulated faces and original PW material names. Original collision remains.");
 	}
 	if (ImGui::Button("Import bundle textures live")) queueImport(ImportAction::Textures);
 	ImGui::TextWrapped("%s", _exportStatus.c_str());
@@ -273,7 +304,40 @@ void MeshViewer::Draw() noexcept
                 }
             }
         }
-        if (_materialTexture && textures.Contains(*_materialTexture)) _texturePanel.Draw(*_materialTexture);
+        if (_materialTexture && textures.Contains(*_materialTexture))
+        {
+            _texturePanel.Draw(*_materialTexture);
+            ImGui::Checkbox("Inspect imported UV layout", &_showImportedUVs);
+            if (_showImportedUVs)
+            {
+                const auto texture=textures.Handle(*_materialTexture);
+                const auto& active=texture->Active();
+                const float w=std::max(1.0f,float(active.resolution.x)), h=std::max(1.0f,float(active.resolution.y));
+                const float scale=std::min(std::max(32.0f,ImGui::GetContentRegionAvail().x-4.0f)/w,300.0f/h);
+                const ImVec2 size(w*scale,h*scale);
+                ImGui::Image(static_cast<ImTextureID>(active.handle.id),size);
+                const auto lo=ImGui::GetItemRectMin(),hi=ImGui::GetItemRectMax();
+                auto* draw=ImGui::GetWindowDrawList();
+                draw->PushClipRect(lo,hi,true);
+                size_t triangles=0;
+                for (const auto& part:mesh->GetSubMeshes())
+                {
+                    const auto flags=part->GetFlags();
+                    if (_wholeModel && !_previewAllLODs && (flags.isPhysics || flags.status!=0 || (flags.lodMask&1)==0)) continue;
+                    if (!_wholeModel && part.get()!=submesh.get()) continue;
+                    for (const auto& tri:part->PWUVPreview())
+                    {
+                        if (tri.skinID!=*_materialTexture) continue;
+                        auto uv=[&](size_t i){return ImVec2(lo.x+tri.uv[i][0]*size.x,lo.y+tri.uv[i][1]*size.y);};
+                        draw->AddTriangle(uv(0),uv(1),uv(2),IM_COL32(255,220,30,230));
+                        ++triangles;
+                    }
+                }
+                draw->PopClipRect();
+                ImGui::TextWrapped("%zu sampled imported UV triangles for visible submeshes. UVs outside 0-1 are clipped in this inspection view.",triangles);
+                if(!triangles) ImGui::TextWrapped("No imported UVs for this material in the current preview selection.");
+            }
+        }
         ImGui::TreePop();
     }
 
@@ -417,6 +481,16 @@ void MeshViewer::Update() noexcept
 	auto& meshes = Locator::resources::value().GetMeshes();
 	auto const& animations = Locator::resources::value().GetAnimations();
 	_texturePanel.Update();
+	if (_objDialog)
+	{
+		auto state=_objDialog;
+		std::lock_guard lock(state->mutex);
+		if(state->done)
+		{
+			if(state->mesh==_selectedMesh && !state->path.empty()) _importPath=state->path;
+			_objDialog.reset();
+		}
+	}
 	if (_exportModel)
 	{
 		const bool obj = *_exportModel;
@@ -437,7 +511,16 @@ void MeshViewer::Update() noexcept
 		{
 			if(!meshes.Contains(_importMesh)) throw std::runtime_error("Model no longer available");
 			auto target=meshes.Handle(_importMesh);
-			if(action==ImportAction::Geometry) { pw::ImportModel(*target,_queuedImport,true); _exportStatus="Visual geometry replaced live"; }
+			if(action==ImportAction::Geometry || action==ImportAction::Both)
+			{
+				pw::ImportModel(*target,_queuedImport,true);
+				_exportStatus="Imported mesh and OBJ UVs from: "+_queuedImport;
+				if(action==ImportAction::Both)
+				{
+					try { _exportStatus+=" | "+pw::ImportBundleTextures(*target,_queuedImport); }
+					catch(const std::exception& ex) { _exportStatus+=" | Geometry applied; texture import failed: "+std::string(ex.what()); }
+				}
+			}
 			else if(action==ImportAction::Restore) { pw::RestoreModel(*target); _exportStatus="Original geometry restored"; }
 			else _exportStatus=pw::ImportBundleTextures(*target,_queuedImport);
 		}
@@ -460,7 +543,7 @@ void MeshViewer::Update() noexcept
 		desc.boundingBox = _viewBoundingBox ? _boundingBox.get() : nullptr;
 		desc.modelMatrices = &identity;
 		desc.matrixCount = 1;
-		desc.drawAll = true;
+		desc.drawAll = !_wholeModel || _previewAllLODs;
 		std::vector<glm::mat4> bones; // In this scope to prevent free before draw
 		if (mesh->IsBoned())
 		{
