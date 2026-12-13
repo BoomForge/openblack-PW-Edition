@@ -14,6 +14,7 @@ struct PostSettings {
     float4 lightCol0,lightCol1,lightCol2,lightCol3;
     float4 shadowTuning; // depth transition, diagnostic mask, terrain caster mode, subtexel filter
     float4 finish; // saturation, temperature, vignette, spare
+    float4 dof; // strength, start distance, fade distance, spare
 }
 [[vk::binding(0, 2)]] Sampler2D sceneColor;
 [[vk::binding(1, 2)]] Sampler2D sceneDepth;
@@ -100,19 +101,20 @@ float directionalShadow(float3 receiver,float2 slope,float bias)
     float edge=min(min(at.x,at.y),min(1.0-at.x,1.0-at.y));
     if(edge<=0.0||receiver.z<=0.0||receiver.z>=1.0) return 0.0;
     float radius=settings.shadowInfo.y*settings.shadowInfo.w;
-    float sum=shadowCompare(at,receiver,slope,bias);
-    sum+=shadowCompare(at+float2(radius,0),receiver,slope,bias);
-    sum+=shadowCompare(at-float2(radius,0),receiver,slope,bias);
-    sum+=shadowCompare(at+float2(0,radius),receiver,slope,bias);
-    sum+=shadowCompare(at-float2(0,radius),receiver,slope,bias);
-    float count=5.0;
+    // Gaussian-weighted visibility comparisons, never blur raw shadow depth.
+    float sum=4.0*shadowCompare(at,receiver,slope,bias);
+    sum+=2.0*shadowCompare(at+float2(radius,0),receiver,slope,bias);
+    sum+=2.0*shadowCompare(at-float2(radius,0),receiver,slope,bias);
+    sum+=2.0*shadowCompare(at+float2(0,radius),receiver,slope,bias);
+    sum+=2.0*shadowCompare(at-float2(0,radius),receiver,slope,bias);
+    float count=12.0;
     if(settings.look.y>0.5)
     {
         sum+=shadowCompare(at+float2(radius,radius),receiver,slope,bias);
         sum+=shadowCompare(at+float2(-radius,radius),receiver,slope,bias);
         sum+=shadowCompare(at+float2(radius,-radius),receiver,slope,bias);
         sum+=shadowCompare(at-float2(radius,radius),receiver,slope,bias);
-        count=9.0;
+        count=16.0;
     }
     return (sum/count)*smoothstep(max(radius*2.0,0.005),0.13,edge);
 }
@@ -182,6 +184,37 @@ float3 grade(float3 c,float strength)
     graded=lerp(float3(lifted,lifted,lifted),graded,0.96);
     return lerp(c,saturate(graded),strength);
 }
+// Far-only depth-aware Gaussian gather, reject foreground and sky samples.
+float3 distanceDefocus(float2 uv,float3 center)
+{
+    float raw=sceneDepth.SampleLevel(uv,0).r;
+    if(raw<=0.000001) return center;
+    float z=viewDepth(raw);
+    if(z>=5000.0) return center;
+    float amount=smoothstep(settings.dof.y,settings.dof.y+settings.dof.z,z)*settings.dof.x;
+    if(amount<0.001) return center;
+    float2 pixel=settings.viewport.xy*(0.6+3.4*amount);
+    float3 sum=center*4.0;
+    float weight=4.0;
+    [unroll] for(int y=-1;y<=1;++y)
+    {
+        [unroll] for(int x=-1;x<=1;++x)
+        {
+            if(x==0&&y==0) continue;
+            float2 sampleUV=saturate(uv+pixel*float2(x,y));
+            float sampleRaw=sceneDepth.SampleLevel(sampleUV,0).r;
+            float sampleZ=viewDepth(sampleRaw);
+            if(sampleRaw>0.000001&&sampleZ<5000.0)
+            {
+                float agreement=1.0-smoothstep(max(2.0,z*0.035),max(5.0,z*0.10),abs(sampleZ-z));
+                float w=(x==0||y==0?2.0:1.0)*agreement;
+                sum+=colorAt(sampleUV)*w;
+                weight+=w;
+            }
+        }
+    }
+    return lerp(center,sum/weight,saturate(amount));
+}
 [shader("fragment")]
 float4 fragmentMain(VOut input) : SV_Target
 {
@@ -209,6 +242,7 @@ float4 fragmentMain(VOut input) : SV_Target
             result=lerp(center,(lb<low||lb>high)?a:b,0.85);
         }
     }
+    if(settings.dof.x>0.001) result=distanceDefocus(uv,result);
     // Derivatives must be evaluated in uniform control flow, before branching
     // on per-pixel scene depth, so all lanes in the pixel quad participate.
     float shadow=0.0;

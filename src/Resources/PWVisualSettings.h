@@ -33,6 +33,9 @@
     X(float,pwSaturation,-1,0.6) \
     X(float,pwTemperature,-1,1) \
     X(float,pwVignette,0,1) \
+    X(float,pwDistanceDOF,0,1) \
+    X(float,pwDOFStart,50,1500) \
+    X(float,pwDOFRange,100,2000) \
     X(bool,pwCoastalAOProtection,0,1) \
     X(float,pwContrast,-1,1) \
     X(int,pwShadowQuality,0,4) \

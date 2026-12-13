@@ -438,6 +438,7 @@ bool Gui::ShowMenu() noexcept
 				graphics.pwPBR=aa&&ao>0; graphics.pwPBRStrength=wide?0.8f:0.65f; graphics.pwPBRSpecular=0.65f;
 				graphics.pwTerrainNormalSmooth=aa?1.0f:0.0f; graphics.pwSaturation=aa?0.08f:0.0f;
 				graphics.pwTemperature=0.0f; graphics.pwVignette=aa?0.06f:0.0f;
+				graphics.pwDistanceDOF=ao>0?(wide?0.35f:0.25f):0.0f; graphics.pwDOFStart=220.0f; graphics.pwDOFRange=650.0f;
 			};
 			static std::string visualStatus;
 			const char* presets[]={"Classic","Performance","Balanced","Atmospheric","High","Ultra","Vibrant","Cinematic","Custom"};
@@ -483,6 +484,9 @@ bool Gui::ShowMenu() noexcept
 			edited |= ImGui::SliderFloat("Soft material lighting", &graphics.pwSoftLighting, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Terrain softness", &graphics.pwTerrainSoftness, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Terrain normal smoothing", &graphics.pwTerrainNormalSmooth, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Distance depth of field", &graphics.pwDistanceDOF, 0.0f, 1.0f, "%.2f");
+			edited |= ImGui::SliderFloat("DOF start distance", &graphics.pwDOFStart, 50.0f, 1500.0f, "%.0f");
+			edited |= ImGui::SliderFloat("DOF fade distance", &graphics.pwDOFRange, 100.0f, 2000.0f, "%.0f");
 			edited |= ImGui::SliderFloat("Distance haze", &graphics.pwHaze, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Haze distance", &graphics.pwHazeDistance, 50.0f, 2000.0f, "%.0f");
 			edited |= ImGui::SliderFloat("Natural colour grade", &graphics.pwColorGrade, 0.0f, 1.0f, "%.2f");
@@ -501,7 +505,7 @@ bool Gui::ShowMenu() noexcept
 			edited |= ImGui::Checkbox("Show shadow mask (diagnostic)", &graphics.pwShadowDebug);
 			edited |= ImGui::SliderFloat("Shadow strength", &graphics.pwShadowStrength, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Shadow range", &graphics.pwShadowRange, 80.0f, 480.0f, "%.0f");
-			edited |= ImGui::SliderFloat("Shadow softness", &graphics.pwShadowSoftness, 0.5f, 3.0f, "%.2f");
+			edited |= ImGui::SliderFloat("Shadow softness (Gaussian PCF)", &graphics.pwShadowSoftness, 0.5f, 3.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Shadow bias", &graphics.pwShadowBiasScale, 0.5f, 4.0f, "%.2f");
 			ImGui::TextWrapped("Trees, buildings and rocks cast onto terrain. Terrain casting is optional until steep-slope artefacts are validated. Low and Classic disable shadows.");
 			edited |= ImGui::SliderFloat("Automatic surface relief", &graphics.pwSurfaceRelief, 0.0f, 1.0f, "%.2f");

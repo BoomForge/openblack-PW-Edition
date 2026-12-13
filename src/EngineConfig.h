@@ -77,6 +77,9 @@ struct EngineConfig
 	float pwSaturation {0.08f};
 	float pwTemperature {0.0f};
 	float pwVignette {0.06f};
+	float pwDistanceDOF {0.25f};
+	float pwDOFStart {220.0f};
+	float pwDOFRange {650.0f};
 	int pwVisualPreset {2}; // dropdown selection, 8 = custom
 	bool pwCoastalAOProtection {true};
 	float pwContrast {0.18f};

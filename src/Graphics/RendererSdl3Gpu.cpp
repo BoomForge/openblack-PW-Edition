@@ -822,6 +822,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	auto* output=capture?screenshotTexture.get():swapchainTexture;
 	const auto& config=Locator::config::value();
 	const float ao=_depthSampleable?std::clamp(config.pwContactAO,0.0f,1.0f):0.0f;
+	const float dof=_depthSampleable?std::clamp(config.pwDistanceDOF,0.0f,1.0f):0.0f;
 	const float haze=_depthSampleable?std::clamp(config.pwHaze,0.0f,1.0f):0.0f;
 	const float grade=std::clamp(config.pwColorGrade,0.0f,1.0f);
 	const float glow=std::clamp(config.pwGlow,0.0f,1.0f);
@@ -833,7 +834,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	float shadowBias=0.0f, shadowGradientLimit=0.0f, shadowFallbackBias=0.0f, shadowTransition=0.0f;
 	bool shadowReady=false;
 	bool hdr=config.pwHDR&&_hdrAvailable;
-	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||std::abs(config.pwSaturation)>0.001f||std::abs(config.pwTemperature)>0.001f||config.pwVignette>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
+	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||dof>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||std::abs(config.pwSaturation)>0.001f||std::abs(config.pwTemperature)>0.001f||config.pwVignette>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
 	const auto sdrFormat=fromSdl(SDL_GetGPUSwapchainTextureFormat(_gpuDevice.get(),reinterpret_cast<SDL_Window*>(window.GetHandle())));
 	const auto sceneFormat=hdr?TextureFormat::RGBA16F:sdrFormat;
 	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution||_postScene->colorFormat!=sceneFormat))
@@ -912,7 +913,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		SDL_BindGPUFragmentSamplers(pass,0,bindings,3);
 		const auto& proj=drawDesc.camera->GetProjectionMatrix();
 		const auto inverseView=glm::inverse(drawDesc.camera->GetViewMatrix(Camera::Interpolation::Current));
-		const std::array<glm::vec4,18> settings{{
+		const std::array<glm::vec4,19> settings{{
 		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
 		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
 		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
@@ -924,7 +925,8 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		    inverseView[0],inverseView[1],inverseView[2],inverseView[3],
 		    lightViewProjection[0],lightViewProjection[1],lightViewProjection[2],lightViewProjection[3],
 		    {shadowTransition,config.pwShadowDebug&&shadowReady?1.0f:0.0f,config.pwTerrainCastsShadows?1.0f:0.0f,config.pwShadowQuality>=3?1.0f:0.0f},
-		    {config.pwSaturation,config.pwTemperature,config.pwVignette,0.0f}
+		    {config.pwSaturation,config.pwTemperature,config.pwVignette,0.0f},
+		    {dof,std::clamp(config.pwDOFStart,50.0f,1500.0f),std::clamp(config.pwDOFRange,100.0f,2000.0f),0.0f}
 		}};
 		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
 		DrawGeometry(pass,_postPipeline,*_spriteQuad);
