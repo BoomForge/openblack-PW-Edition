@@ -12,13 +12,14 @@
 #include <filesystem>
 #include <vector>
 #include <string>
+#include <stdexcept>
 
 #include <entt/core/hashed_string.hpp>
 #include <glm/mat4x4.hpp>
 
 #include "Extent.h"
 
-namespace pw { struct Image; }
+#include "Resources/PWTextureOverrides.h"
 namespace openblack
 {
 enum class PWLayerAction { Import, Reload, Restore };
@@ -50,11 +51,24 @@ public:
 	[[nodiscard]] virtual const std::vector<lnd::LNDCountry>& GetCountries() const = 0;
 
 	[[nodiscard]] virtual const graphics::Texture2d& GetAlbedoArray() const = 0;
-    [[nodiscard]] virtual unsigned PWLayerCount() const = 0;
-    [[nodiscard]] virtual const std::string& PWLandscapeName() const = 0;
-    [[nodiscard]] virtual pw::Image PWLayerImage(unsigned layer,bool original) const = 0;
-    [[nodiscard]] virtual bool PWLayerReplaced(unsigned layer) const = 0;
-    virtual bool PWChangeLayer(unsigned layer,const std::filesystem::path& source,PWLayerAction action,std::string& error) = 0;
+	// Optional editor capability. Legacy terrain implementations and test doubles
+	// need not support texture editing; only loaded editable landscapes opt in.
+	[[nodiscard]] virtual unsigned PWLayerCount() const { return 0; }
+	[[nodiscard]] virtual const std::string& PWLandscapeName() const
+	{
+		static const std::string empty;
+		return empty;
+	}
+	[[nodiscard]] virtual pw::Image PWLayerImage(unsigned, bool) const
+	{
+		throw std::runtime_error("Terrain texture editing is unavailable");
+	}
+	[[nodiscard]] virtual bool PWLayerReplaced(unsigned) const { return false; }
+	virtual bool PWChangeLayer(unsigned, const std::filesystem::path&, PWLayerAction, std::string& error)
+	{
+		error = "Terrain texture editing is unavailable";
+		return false;
+	}
 	[[nodiscard]] virtual const graphics::Texture2d& GetBump() const = 0;
 	[[nodiscard]] virtual const graphics::Texture2d& GetHeightMap() const = 0;
 	[[nodiscard]] virtual const graphics::FrameBuffer& GetFootprintFramebuffer() const = 0;

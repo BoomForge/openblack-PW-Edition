@@ -8,6 +8,7 @@
  *******************************************************************************/
 
 #include <fstream>
+#include <type_traits>
 
 #include <Camera/Camera.h>
 #include <ECS/Registry.h>
@@ -38,6 +39,21 @@
 using nlohmann::json;
 using openblack::ecs::Registry;
 using namespace openblack;
+
+static_assert(!std::is_abstract_v<MockTerrain>, "Optional editor functionality must not break camera terrain mocks");
+
+TEST(PWLandscapeCapabilities, UnsupportedTerrainIsSafe)
+{
+	MockTerrain mock;
+	LandIslandInterface& terrain = mock;
+	EXPECT_EQ(terrain.PWLayerCount(), 0u);
+	EXPECT_TRUE(terrain.PWLandscapeName().empty());
+	EXPECT_FALSE(terrain.PWLayerReplaced(0));
+	EXPECT_THROW(terrain.PWLayerImage(0, true), std::runtime_error);
+	std::string error;
+	EXPECT_FALSE(terrain.PWChangeLayer(0, {}, PWLayerAction::Import, error));
+	EXPECT_FALSE(error.empty());
+}
 
 struct TestValues
 {
