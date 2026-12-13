@@ -183,7 +183,18 @@ Texture2dLoader::result_type Texture2dLoader::operator()(FromDiskTag, const std:
 	const auto resolution = glm::u16vec2(width, height);
 	auto texture = Locator::rendererInterface::value().CreateTexture2d(name, data, resolution, 1, format,
 	                                                                   graphics::Wrapping::Repeat, graphics::Filter::Linear);
-	if (texture) texture->pwRawSource = rawTexturePath.string();
+	if (texture)
+    {
+        texture->pwRawSource = rawTexturePath.string();
+        const auto path=pw::OverridePath(*texture);
+        std::error_code ec;
+        if(!path.empty()&&std::filesystem::exists(path,ec))
+        {
+            std::string error;
+            if(!pw::ApplyTexture(*texture,path,false,error))
+                SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW ignored raw override {}: {}",path.string(),error);
+        }
+    }
 	return texture;
 }
 

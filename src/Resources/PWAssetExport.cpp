@@ -120,9 +120,9 @@ std::filesystem::path ExportTexture(const openblack::graphics::Texture2d& textur
     const auto id = texture.pwPackId;
     const auto label = id ? HexId(*id) + "_" + texture.name : texture.name;
     const auto destination = Unique(ExportRoot() / "textures" / Category(texture.name), label + (original ? "_original" : "_current"), ".png");
-    if (!original && texture.pwReplacement && id)
+    if (!original && texture.pwReplacement)
     {
-        std::filesystem::copy_file(PackedPath(*id), destination);
+        std::filesystem::copy_file(OverridePath(texture), destination);
         return destination;
     }
     unsigned w = texture.resolution.x, h = texture.resolution.y;

@@ -49,9 +49,10 @@ void PWTexturePanel::Draw(entt::id_type id)
     ImGui::PushID("pw_texture_panel");
     ImGui::TextWrapped("%s", texture->name.c_str());
     auto queue = [&](Action action) { _target = id; _queuedPath = _source; _action = action; };
-    if (texture->pwPackId)
+    if (texture->pwPackId || !texture->pwRawSource.empty())
     {
-        ImGui::Text("ID: 0x%s | %s", pw::HexId(*texture->pwPackId).c_str(), texture->pwReplacement ? "Replacement" : "Original");
+        if(texture->pwPackId) ImGui::Text("ID: 0x%s | %s",pw::HexId(*texture->pwPackId).c_str(),texture->pwReplacement?"Replacement":"Original");
+        else ImGui::Text("Raw source | %s",texture->pwReplacement?"Replacement":"Original");
         ImGui::Text("Original: %u x %u", texture->resolution.x, texture->resolution.y);
         ImGui::InputText("PNG path", &_source);
         if (ImGui::Button("Browse PNG...")) Browse(id);
@@ -61,10 +62,14 @@ void PWTexturePanel::Draw(entt::id_type id)
         ImGui::SameLine();
         if (ImGui::Button("Restore original")) queue(Action::Restore);
         ImGui::Checkbox("Preview original", &_original);
-        const auto& active=texture->Active();
-        ImGui::Text("PBR: %s | %u authored maps",active.pwMaterial?"Packed map":"Procedural fallback",active.pwAuthoredMaterialMaps);
-        if(ImGui::Button("Reload PBR maps")) queue(Action::ReloadMaterial);
-        ImGui::TextWrapped("Optional normal (OpenGL), roughness and metallic PNGs beside the albedo: %s_normal.png etc.",pw::HexId(*texture->pwPackId).c_str());
+        if(texture->pwPackId)
+        {
+            const auto& active=texture->Active();
+            ImGui::Text("PBR: %s | %u authored maps",active.pwMaterial?"Packed map":"Procedural fallback",active.pwAuthoredMaterialMaps);
+            if(ImGui::Button("Reload PBR maps")) queue(Action::ReloadMaterial);
+            ImGui::TextWrapped("Optional normal (OpenGL), roughness and metallic PNGs beside the albedo: %s_normal.png etc.",pw::HexId(*texture->pwPackId).c_str());
+        }
+        else ImGui::TextWrapped("Raw replacement is saved and previewed. Some legacy raw assets are not sampled by OpenBlack's world renderer.");
         ImGui::TextWrapped("PNG up to 2048 px per axis. Any aspect ratio is accepted; preserve atlas layout and alpha. Shared texture: changes affect every model using this ID.");
         if (texture->pwReplacement && pw::DifferentAspect(texture->Active().resolution.x, texture->Active().resolution.y,
                                                            texture->resolution.x, texture->resolution.y))
@@ -120,11 +125,11 @@ void PWTexturePanel::Update()
         {
         case Action::ReloadMaterial:
             pw::ReloadPackedMaterial(*texture); _status="PBR maps refreshed (missing maps generated)"; return;
-        case Action::Import: ok = pw::ApplyPacked(*texture, _queuedPath, true, error); break;
+        case Action::Import: ok = pw::ApplyTexture(*texture, _queuedPath, true, error); break;
         case Action::Reload:
-            if (texture->pwPackId) ok = pw::ApplyPacked(*texture, pw::PackedPath(*texture->pwPackId), false, error);
+            ok = pw::ApplyTexture(*texture, pw::OverridePath(*texture), false, error);
             break;
-        case Action::Restore: ok = pw::RestorePacked(*texture, error); break;
+        case Action::Restore: ok = pw::RestoreTexture(*texture, error); break;
         case Action::ExportOriginal:
         case Action::ExportCurrent:
             _exported = pw::ExportTexture(*texture, action == Action::ExportOriginal);

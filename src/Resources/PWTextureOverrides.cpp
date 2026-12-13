@@ -82,6 +82,16 @@ std::filesystem::path PackedPath(uint32_t id)
     return root.empty() ? std::filesystem::path{} : root / "meshes" / (HexId(id) + ".png");
 }
 
+std::filesystem::path OverridePath(const openblack::graphics::Texture2d& texture)
+{
+    if(texture.pwPackId) return PackedPath(*texture.pwPackId);
+    const auto root=Root();
+    if(root.empty()||texture.pwRawSource.empty()) return {};
+    const auto name=std::filesystem::path(texture.name).filename().string();
+    if(name.empty()||name=="."||name=="..") return {};
+    return root/"raw"/(name+".png");
+}
+
 std::filesystem::path MaterialPath(uint32_t id,const char* suffix)
 {
     const auto root=Root();
@@ -128,7 +138,7 @@ bool BuildPackedMaterial(openblack::graphics::Texture2d& target,const Image& bas
     return true;
 }
 
-bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem::path& source,
+bool ApplyTexture(openblack::graphics::Texture2d& original, const std::filesystem::path& source,
                  bool persist, std::string& error)
 {
     using namespace openblack;
@@ -136,8 +146,8 @@ bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem
     std::filesystem::path temporary;
     try
     {
-        if (!original.pwPackId) throw std::runtime_error("Only packed object textures are supported");
-        const auto destination = PackedPath(*original.pwPackId);
+        if (!original.pwPackId && original.pwRawSource.empty()) throw std::runtime_error("Texture has no supported source");
+        const auto destination = OverridePath(original);
         if (destination.empty()) throw std::runtime_error("Texture override directory is not configured");
         if (source.empty()) throw std::runtime_error("Enter a PNG file path");
         auto input = source;
@@ -159,12 +169,20 @@ bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem
         // Preserve the artwork and its original UV mapping, rather than resampling the PNG.
         if (!ValidPackedDimensions(image.width, image.height))
             throw std::runtime_error("PNG must be between 1 and 2048 pixels on each axis");
+        const bool singleChannel=!original.pwPackId&&original.format==TextureFormat::R8;
+        std::vector<uint8_t> channel;
+        if(singleChannel)
+        {
+            channel.resize(size_t(image.width)*image.height);
+            for(size_t i=0;i<channel.size();++i) channel[i]=image.rgba[4*i];
+        }
         auto replacement = Locator::rendererInterface::value().CreateTexture2d(
-            original.name, image.rgba, glm::u16vec2(image.width, image.height), 1, TextureFormat::RGBA8,
-            Wrapping::Repeat, Filter::LinearMipmap);
+            original.name, singleChannel?channel:image.rgba, glm::u16vec2(image.width, image.height), 1,
+            singleChannel?TextureFormat::R8:TextureFormat::RGBA8,
+            Wrapping::Repeat, singleChannel?Filter::Linear:Filter::LinearMipmap);
         if (!replacement) throw std::runtime_error("GPU texture upload failed");
         std::shared_ptr<Texture2d> candidate(std::move(replacement));
-        try { BuildPackedMaterial(*candidate,image,*original.pwPackId,true); }
+        try { if(original.pwPackId) BuildPackedMaterial(*candidate,image,*original.pwPackId,true); }
         catch(const std::exception& ex) { SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW material fallback: {}",ex.what()); }
         if (!temporary.empty()) std::filesystem::rename(temporary, destination);
         original.pwReplacement = std::move(candidate);
@@ -180,12 +198,11 @@ bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem
     }
 }
 
-bool RestorePacked(openblack::graphics::Texture2d& original, std::string& error)
+bool RestoreTexture(openblack::graphics::Texture2d& original, std::string& error)
 {
     try
     {
-        if (!original.pwPackId) throw std::runtime_error("Not a packed object texture");
-        const auto path = PackedPath(*original.pwPackId);
+        const auto path = OverridePath(original);
         if (path.empty()) throw std::runtime_error("Texture override directory is not configured");
         if (std::filesystem::exists(path))
         {
@@ -204,5 +221,16 @@ bool RestorePacked(openblack::graphics::Texture2d& original, std::string& error)
         error = ex.what();
         return false;
     }
+}
+
+bool ApplyPacked(openblack::graphics::Texture2d& original,const std::filesystem::path& source,bool persist,std::string& error)
+{
+    if(!original.pwPackId){error="Not a packed object texture";return false;}
+    return ApplyTexture(original,source,persist,error);
+}
+bool RestorePacked(openblack::graphics::Texture2d& original,std::string& error)
+{
+    if(!original.pwPackId){error="Not a packed object texture";return false;}
+    return RestoreTexture(original,error);
 }
 }

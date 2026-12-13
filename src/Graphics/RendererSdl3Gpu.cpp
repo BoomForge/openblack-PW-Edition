@@ -1062,8 +1062,8 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			const auto alpha = textures.Handle(ocean.GetAlphaTexture());
 			const auto& reflection = ocean.GetReflectionFramebuffer();
 			const std::array<SDL_GPUTextureSamplerBinding, 3> bindings {{
-			    {toSdl(diffuse->handle), toSdl(diffuse->samplerHandle)},
-			    {toSdl(alpha->handle), toSdl(alpha->samplerHandle)},
+			    {toSdl(diffuse->Active().handle), toSdl(diffuse->Active().samplerHandle)},
+			    {toSdl(alpha->Active().handle), toSdl(alpha->Active().samplerHandle)},
 			    {toSdl(reflection.colorAttachment), toSdl(reflection.colorSampler)},
 			}};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
@@ -1093,7 +1093,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			const std::array<SDL_GPUTextureSamplerBinding, 4> bindings {{
 			    {toSdl(albedo.handle), toSdl(albedo.samplerHandle)},
 			    {toSdl(bump.handle), toSdl(bump.samplerHandle)},
-			    {toSdl(smallBump->handle), toSdl(smallBump->samplerHandle)},
+			    {toSdl(smallBump->Active().handle), toSdl(smallBump->Active().samplerHandle)},
 			    {toSdl(footprint.colorAttachment), toSdl(footprint.colorSampler)},
 			}};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));

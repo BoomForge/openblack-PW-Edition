@@ -26,6 +26,9 @@ inline std::filesystem::path Root() {
     return p && *p ? std::filesystem::path(p) : std::filesystem::path{};
 }
 std::filesystem::path PackedPath(uint32_t id);
+std::filesystem::path OverridePath(const openblack::graphics::Texture2d& texture);
+bool ApplyTexture(openblack::graphics::Texture2d& original,const std::filesystem::path& source,bool persist,std::string& error);
+bool RestoreTexture(openblack::graphics::Texture2d& original,std::string& error);
 bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem::path& source,
                  bool persist, std::string& error);
 bool BuildPackedMaterial(openblack::graphics::Texture2d& target, const Image& base, uint32_t id, bool authored);
