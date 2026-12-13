@@ -188,6 +188,12 @@ std::filesystem::path BundleTexture(const l3d::L3DFile& source, const pack::Pack
         const auto kind=cc=="DXT1"?1:cc=="DXT3"?2:cc=="DXT5"?3:0;
         SavePNG(path,t.ddsHeader.width,t.ddsHeader.height,DecodeBC(t.ddsData,t.ddsHeader.width,t.ddsHeader.height,kind));
     }
+    for(const char* suffix:{"normal","roughness","metallic"})
+    {
+        const auto authored=MaterialPath(id,suffix);
+        if(!authored.empty()&&std::filesystem::is_regular_file(authored))
+            std::filesystem::copy_file(authored,dir/("texture_"+HexId(id)+"_"+suffix+".png"));
+    }
     return path;
 }
 }
@@ -480,7 +486,29 @@ std::string ImportBundleTextures(const graphics::L3DMesh& mesh,const std::filesy
                     same=candidate.rgba==DecodeBC(t.ddsData,candidate.width,candidate.height,cc=="DXT1"?1:cc=="DXT3"?2:cc=="DXT5"?3:0);
             }
         }
-        if(same) {++skipped;continue;}
+        bool materialChanged=false;
+        for(const char* suffix:{"normal","roughness","metallic"})
+        {
+            const auto sidecar=folder/("texture_"+HexId(id)+"_"+suffix+".png");
+            if(!std::filesystem::is_regular_file(sidecar)) continue;
+            Image data;
+            if(!ReadPNG(sidecar,data,error)){++failed;errors+=" "+HexId(id)+" "+suffix+": "+error;continue;}
+            const auto destination=MaterialPath(id,suffix);
+            if(destination.empty()) continue;
+            std::filesystem::create_directories(destination.parent_path());
+            if(std::filesystem::absolute(sidecar).lexically_normal()!=std::filesystem::absolute(destination).lexically_normal())
+            {
+                auto temp=destination;temp+=".tmp";
+                std::filesystem::copy_file(sidecar,temp,std::filesystem::copy_options::overwrite_existing);
+                std::filesystem::rename(temp,destination);
+            }
+            materialChanged=true;
+        }
+        if(same) {
+            if(materialChanged){try{ReloadPackedMaterial(*texture);++applied;}catch(const std::exception& e){++failed;errors+=" "+HexId(id)+": "+e.what();}}
+            else ++skipped;
+            continue;
+        }
         if(ApplyPacked(*texture,file,true,error))
         {
             ++applied;
@@ -490,6 +518,28 @@ std::string ImportBundleTextures(const graphics::L3DMesh& mesh,const std::filesy
     }
     return std::to_string(applied)+" applied, "+std::to_string(skipped)+" unchanged/missing, "+std::to_string(failed)+" failed."+errors+
         (changedAspect ? " Note: "+std::to_string(changedAspect)+" replacement(s) have a different aspect ratio; check UV alignment." : "");
+}
+void ReloadPackedMaterial(graphics::Texture2d& texture)
+{
+    if(!texture.pwPackId) throw std::runtime_error("Only packed object material overrides are supported");
+    Image base;
+    if(texture.pwReplacement)
+    {
+        std::string error;
+        if(!ReadPNG(PackedPath(*texture.pwPackId),base,error)) throw std::runtime_error("Could not read active albedo: "+error);
+    }
+    else
+    {
+        pack::PackFile archive;ReadPack(archive);
+        const auto& textures=archive.GetTextures();
+        const auto found=std::find_if(textures.begin(),textures.end(),[&](const auto& p){return p.second.header.id==*texture.pwPackId;});
+        if(found==textures.end()) throw std::runtime_error("Original material source not found");
+        const auto& t=found->second; const std::string cc(t.ddsHeader.format.fourCC.data(),4);
+        base={t.ddsHeader.width,t.ddsHeader.height,DecodeBC(t.ddsData,t.ddsHeader.width,t.ddsHeader.height,cc=="DXT1"?1:cc=="DXT3"?2:cc=="DXT5"?3:0)};
+    }
+    auto& active=texture.pwReplacement?*texture.pwReplacement:texture;
+    if(!BuildPackedMaterial(active,base,*texture.pwPackId,true))
+        throw std::runtime_error("Material allocation unavailable; previous map or procedural fallback retained");
 }
 bool OpenLocal(const std::filesystem::path& path)
 {

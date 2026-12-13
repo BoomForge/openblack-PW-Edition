@@ -1801,9 +1801,9 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 		memory = decoded;
 	}
 	pw::MipChain mipChain;
-	if(filter==Filter::LinearMipmap&&layers==1&&format==TextureFormat::RGBA8&&resolution.x<=2048&&resolution.y<=2048)
+	if((filter==Filter::LinearMipmap||filter==Filter::LinearDataMipmap)&&layers==1&&format==TextureFormat::RGBA8&&resolution.x<=2048&&resolution.y<=2048)
 	{
-		mipChain=pw::BuildRGBA8MipChain(memory,resolution.x,resolution.y);
+		mipChain=pw::BuildRGBA8MipChain(memory,resolution.x,resolution.y,filter!=Filter::LinearDataMipmap);
 		if(!mipChain.levels.empty()) memory=mipChain.pixels;
 	}
 	const uint32_t levels=std::max(1u,static_cast<uint32_t>(mipChain.levels.size()));

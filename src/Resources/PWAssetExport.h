@@ -17,5 +17,6 @@ void SetModelPartVisibility(openblack::graphics::L3DMesh& mesh, uint32_t sourceI
 void SetCompleteModelVisibility(openblack::graphics::L3DMesh& mesh, bool complete);
 void RestoreModel(openblack::graphics::L3DMesh& mesh);
 std::string ImportBundleTextures(const openblack::graphics::L3DMesh& mesh, const std::filesystem::path& obj);
+void ReloadPackedMaterial(openblack::graphics::Texture2d& texture);
 bool OpenLocal(const std::filesystem::path& path);
 }

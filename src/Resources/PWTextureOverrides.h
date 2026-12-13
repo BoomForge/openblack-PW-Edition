@@ -28,6 +28,8 @@ inline std::filesystem::path Root() {
 std::filesystem::path PackedPath(uint32_t id);
 bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem::path& source,
                  bool persist, std::string& error);
+bool BuildPackedMaterial(openblack::graphics::Texture2d& target, const Image& base, uint32_t id, bool authored);
+std::filesystem::path MaterialPath(uint32_t id, const char* suffix);
 bool RestorePacked(openblack::graphics::Texture2d& original, std::string& error);
 bool ReadPNG(const std::filesystem::path& path, Image& out, std::string& error, unsigned maxSize=2048);
 inline uint8_t Expand5(uint16_t v) { return static_cast<uint8_t>((v<<3)|(v>>2)); }

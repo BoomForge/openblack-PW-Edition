@@ -9,6 +9,7 @@
 
 #include "Resources/Loaders.h"
 #include "Resources/PWTextureOverrides.h"
+#include "Resources/PWBCDecode.h"
 
 #include <iostream>
 #include <ranges>
@@ -111,6 +112,13 @@ Texture2dLoader::result_type Texture2dLoader::operator()(FromPackTag, const std:
 		texture->pwPackId = g3dTexture.header.id;
 		const auto path = pw::PackedPath(g3dTexture.header.id);
 		std::error_code ec;
+		try
+		{
+			const unsigned kind=internalFormat==graphics::TextureFormat::BlockCompression1?1:internalFormat==graphics::TextureFormat::BlockCompression2?2:3;
+			pw::Image base{resolution.x,resolution.y,pw::DecodeBC(g3dTexture.ddsData,resolution.x,resolution.y,kind)};
+			pw::BuildPackedMaterial(*texture,base,g3dTexture.header.id,path.empty()||!std::filesystem::exists(path,ec));
+		}
+		catch(const std::exception& ex){SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW generated material fallback: {}",ex.what());}
 		if (!path.empty() && std::filesystem::exists(path, ec))
 		{
 			std::string error;

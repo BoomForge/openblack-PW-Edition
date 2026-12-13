@@ -106,6 +106,7 @@ inline SDL_GPUFilter toSdl(Filter filter)
 		return SDL_GPU_FILTER_NEAREST;
 	case Filter::Linear:
 	case Filter::LinearMipmap:
+	case Filter::LinearDataMipmap:
 		return SDL_GPU_FILTER_LINEAR;
 	default:
 		assert(false);

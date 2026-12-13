@@ -13,7 +13,7 @@ public:
     void Draw(entt::id_type id);
     void Update();
 private:
-    enum class Action { Import, Reload, Restore, ExportOriginal, ExportCurrent };
+    enum class Action { Import, Reload, Restore, ExportOriginal, ExportCurrent, ReloadMaterial };
     struct DialogState;
     std::shared_ptr<DialogState> _dialog;
     std::optional<entt::id_type> _selected;

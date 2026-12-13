@@ -77,6 +77,8 @@ jobs:
           /tmp/pw-mip-test
           g++-14 -std=c++20 -Isrc pw-linux/test_shadow_policy.cpp -o /tmp/pw-shadow-test
           /tmp/pw-shadow-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_material_map.cpp -o /tmp/pw-material-test
+          /tmp/pw-material-test
       - name: Configure and restore dependencies
         run: |
           cmake --preset ninja-multi-vcpkg -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

@@ -8,7 +8,7 @@
 namespace pw {
 struct MipLevel { unsigned w,h; std::size_t offset; };
 struct MipChain { std::vector<uint8_t> pixels; std::vector<MipLevel> levels; };
-inline MipChain BuildRGBA8MipChain(std::span<const uint8_t> base,unsigned w,unsigned h)
+inline MipChain BuildRGBA8MipChain(std::span<const uint8_t> base,unsigned w,unsigned h,bool alphaWeighted=true)
 {
     MipChain m;
     if(!w||!h||base.size()!=std::size_t(w)*h*4) return m;
@@ -32,7 +32,7 @@ inline MipChain BuildRGBA8MipChain(std::span<const uint8_t> base,unsigned w,unsi
                     for(unsigned k=0;k<3;++k){rgb[k]+=m.pixels[p+k]*alpha;unweighted[k]+=m.pixels[p+k];}
                 }
             const auto p=offset+(std::size_t(y)*nw+x)*4;
-            for(unsigned k=0;k<3;++k) m.pixels[p+k]=static_cast<uint8_t>(sumAlpha?(rgb[k]+sumAlpha/2)/sumAlpha:(unweighted[k]+count/2)/count);
+            for(unsigned k=0;k<3;++k) m.pixels[p+k]=static_cast<uint8_t>(alphaWeighted&&sumAlpha?(rgb[k]+sumAlpha/2)/sumAlpha:(unweighted[k]+count/2)/count);
             m.pixels[p+3]=static_cast<uint8_t>((sumAlpha+count/2)/count);
         }
         m.levels.push_back({nw,nh,offset});

@@ -1,5 +1,8 @@
 // PW Remastered extension for OpenBlack. GPL-3.0-or-later.
 #include "PWTextureOverrides.h"
+#include "PWMaterialMap.h"
+#include <atomic>
+#include <spdlog/spdlog.h>
 
 #include <array>
 #include <fstream>
@@ -79,6 +82,52 @@ std::filesystem::path PackedPath(uint32_t id)
     return root.empty() ? std::filesystem::path{} : root / "meshes" / (HexId(id) + ".png");
 }
 
+std::filesystem::path MaterialPath(uint32_t id,const char* suffix)
+{
+    const auto root=Root();
+    return root.empty()?std::filesystem::path{}:root/"meshes"/(HexId(id)+"_"+suffix+".png");
+}
+namespace {
+std::atomic_size_t materialBytes{0};
+constexpr size_t materialBudget=48u*1024u*1024u;
+struct MaterialAllocation {
+    openblack::graphics::Texture2dUniquePtr resource;
+    size_t bytes;
+    MaterialAllocation(openblack::graphics::Texture2dUniquePtr r,size_t b):resource(std::move(r)),bytes(b){}
+    ~MaterialAllocation(){materialBytes.fetch_sub(bytes);}
+};
+}
+bool BuildPackedMaterial(openblack::graphics::Texture2d& target,const Image& base,uint32_t id,bool authored)
+{
+    using namespace openblack;
+    using namespace openblack::graphics;
+    Image normal,rough,metal;
+    std::string error;
+    auto read=[&](const char* suffix,Image& image){
+        const auto path=MaterialPath(id,suffix);
+        if(!authored||path.empty()||!std::filesystem::exists(path)) return false;
+        if(ReadPNG(path,image,error)) return true;
+        SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW material {} ignored: {}",path.string(),error);
+        return false;
+    };
+    const bool n=read("normal",normal),r=read("roughness",rough),m=read("metallic",metal);
+    const auto map=BuildMaterialMap(base,(n||r||m)?512u:128u,n?&normal:nullptr,r?&rough:nullptr,m?&metal:nullptr);
+    if(map.rgba.empty()) return false;
+    const size_t bytes=map.rgba.size()*2;
+    if(materialBytes.fetch_add(bytes)+bytes>materialBudget){materialBytes.fetch_sub(bytes);return false;}
+    std::shared_ptr<MaterialAllocation> allocation;
+    try {
+        auto resource=Locator::rendererInterface::value().CreateTexture2d(
+            target.name+" PW material",map.rgba,glm::u16vec2(map.width,map.height),1,TextureFormat::RGBA8,
+            Wrapping::Repeat,Filter::LinearDataMipmap);
+        if(!resource){materialBytes.fetch_sub(bytes);return false;}
+        allocation=std::make_shared<MaterialAllocation>(std::move(resource),bytes);
+    } catch(...){materialBytes.fetch_sub(bytes);throw;}
+    target.pwMaterial=std::shared_ptr<Texture2d>(allocation,allocation->resource.get());
+    target.pwAuthoredMaterialMaps=unsigned(n)+unsigned(r)+unsigned(m);
+    return true;
+}
+
 bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem::path& source,
                  bool persist, std::string& error)
 {
@@ -115,6 +164,8 @@ bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem
             Wrapping::Repeat, Filter::LinearMipmap);
         if (!replacement) throw std::runtime_error("GPU texture upload failed");
         std::shared_ptr<Texture2d> candidate(std::move(replacement));
+        try { BuildPackedMaterial(*candidate,image,*original.pwPackId,true); }
+        catch(const std::exception& ex) { SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW material fallback: {}",ex.what()); }
         if (!temporary.empty()) std::filesystem::rename(temporary, destination);
         original.pwReplacement = std::move(candidate);
         error.clear();

@@ -61,6 +61,10 @@ void PWTexturePanel::Draw(entt::id_type id)
         ImGui::SameLine();
         if (ImGui::Button("Restore original")) queue(Action::Restore);
         ImGui::Checkbox("Preview original", &_original);
+        const auto& active=texture->Active();
+        ImGui::Text("PBR: %s | %u authored maps",active.pwMaterial?"Packed map":"Procedural fallback",active.pwAuthoredMaterialMaps);
+        if(ImGui::Button("Reload PBR maps")) queue(Action::ReloadMaterial);
+        ImGui::TextWrapped("Optional normal (OpenGL), roughness and metallic PNGs beside the albedo: %s_normal.png etc.",pw::HexId(*texture->pwPackId).c_str());
         ImGui::TextWrapped("PNG up to 2048 px per axis. Any aspect ratio is accepted; preserve atlas layout and alpha. Shared texture: changes affect every model using this ID.");
         if (texture->pwReplacement && pw::DifferentAspect(texture->Active().resolution.x, texture->Active().resolution.y,
                                                            texture->resolution.x, texture->resolution.y))
@@ -114,6 +118,8 @@ void PWTexturePanel::Update()
         bool ok = false;
         switch (action)
         {
+        case Action::ReloadMaterial:
+            pw::ReloadPackedMaterial(*texture); _status="PBR maps refreshed (missing maps generated)"; return;
         case Action::Import: ok = pw::ApplyPacked(*texture, _queuedPath, true, error); break;
         case Action::Reload:
             if (texture->pwPackId) ok = pw::ApplyPacked(*texture, pw::PackedPath(*texture->pwPackId), false, error);
