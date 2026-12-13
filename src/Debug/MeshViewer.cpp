@@ -240,7 +240,7 @@ void MeshViewer::Draw() noexcept
 		if (ImGui::Button("Import edited OBJ + UVs live")) queueImport(ImportAction::Geometry);
 		if (ImGui::Button("Import OBJ + bundle textures")) queueImport(ImportAction::Both);
 		if (ImGui::Button("Restore original model")) queueImport(ImportAction::Restore);
-		ImGui::TextWrapped("Select the OBJ actually exported from Blender, with UV coordinates, normals, triangulated faces and original PW material names. Original collision remains.");
+		ImGui::TextWrapped("Select the OBJ actually exported from Blender, with UV coordinates and normals. Original PW material names are recommended; unused LODs may be omitted. Original collision remains.");
 	}
 	if (ImGui::Button("Import bundle textures live")) queueImport(ImportAction::Textures);
 	ImGui::TextWrapped("%s", _exportStatus.c_str());
@@ -513,8 +513,7 @@ void MeshViewer::Update() noexcept
 			auto target=meshes.Handle(_importMesh);
 			if(action==ImportAction::Geometry || action==ImportAction::Both)
 			{
-				pw::ImportModel(*target,_queuedImport,true);
-				_exportStatus="Imported mesh and OBJ UVs from: "+_queuedImport;
+				_exportStatus=pw::ImportModel(*target,_queuedImport,true)+" | Source: "+_queuedImport;
 				if(action==ImportAction::Both)
 				{
 					try { _exportStatus+=" | "+pw::ImportBundleTextures(*target,_queuedImport); }
@@ -524,7 +523,7 @@ void MeshViewer::Update() noexcept
 			else if(action==ImportAction::Restore) { pw::RestoreModel(*target); _exportStatus="Original geometry restored"; }
 			else _exportStatus=pw::ImportBundleTextures(*target,_queuedImport);
 		}
-		catch(const std::exception& ex) { _exportStatus=ex.what(); }
+		catch(const std::exception& ex) { _exportStatus="IMPORT FAILED: "+std::string(ex.what()); SPDLOG_LOGGER_WARN(spdlog::get("game"), "PW import failed from {}: {}",_queuedImport,ex.what()); }
 	}
 	if (!meshes.Contains(_selectedMesh) || !_frameBuffer) return;
 	const auto& mesh = meshes.Handle(_selectedMesh);

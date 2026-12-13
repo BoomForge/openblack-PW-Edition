@@ -27,3 +27,5 @@ Packed object replacements now accept any positive width and height up to 2048 p
 
 ## UV round-trip inspection
 Browse edited OBJ selects the actual Blender export. Import edited OBJ + UVs live changes geometry/UVs only; Import OBJ + bundle textures applies both sequentially. The model viewer reports active imported submeshes and the exact source path. Under a selected material, Inspect imported UV layout overlays sampled imported UV triangles on the current texture. Whole model preview uses the same normal LOD filter as the world; enable Show all LODs / debug geometry for inspection. Preserve OBJ material names and export the edited active UV layer. Restoring geometry does not restore shared texture overrides.
+
+OBJ importer accepts triangulatable polygon faces, exact PW material names with Blender numeric suffixes, and an unambiguous single visible material rename. Unused LOD/status submeshes can be omitted; visible material slots must still be present. Import status reports visible submeshes and triangle counts; errors leave previous model unchanged. See logs/latest.log for source path and import results.
