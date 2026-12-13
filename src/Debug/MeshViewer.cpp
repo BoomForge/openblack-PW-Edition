@@ -13,6 +13,7 @@
 #include <cmath>
 #include <set>
 #include <limits>
+#include <stdexcept>
 #include <glm/geometric.hpp>
 #include "Resources/PWAssetExport.h"
 #include "Input/GameActionMapInterface.h"
@@ -47,7 +48,7 @@ using namespace openblack;
 using namespace openblack::debug::gui;
 
 MeshViewer::MeshViewer() noexcept
-    : Window("Asset Models", ImVec2(950.0f, 780.0f))
+    : Window("Asset Models", ImVec2(1240.0f, 840.0f))
     , _selectedMesh(resources::HashIdentifier(MeshId::Dummy))
     , _boundingBox(graphics::DebugLines::CreateBox(glm::vec4(1.0f, 0.0f, 0.0f, 0.5f)))
     , _frameBuffer(Locator::rendererInterface::value().CreateFrameBuffer(
@@ -89,6 +90,7 @@ void MeshViewer::Draw() noexcept
 				_selectedMesh = id;
 				_selectedSubMesh = 0;
 				_selectedAnimation.reset();
+				_rotatePreview = false;
 				_materialTexture.reset();
 				_frameModel = true;
 				_exportStatus.clear();
@@ -108,10 +110,23 @@ void MeshViewer::Draw() noexcept
 
 	ImGui::BeginChild("viewer", ImVec2(fontSize * -15.0f, 0));
 
-	ImGui::Columns(2, nullptr, false);
-
-	if (!meshes.Contains(_selectedMesh)) { ImGui::Columns(1); ImGui::EndChild(); return; }
+	if (!meshes.Contains(_selectedMesh) || !_frameBuffer) { ImGui::EndChild(); return; }
 	auto mesh = meshes.Handle(_selectedMesh);
+	ImGui::TextUnformatted(mesh->GetDebugName().c_str());
+	ImGui::TextWrapped("Hover preview: WASD / Shift speed, Ctrl+W/S or Q/E pitch, middle-drag rotate, wheel zoom.");
+	const float previewSize = std::clamp(std::min(ImGui::GetContentRegionAvail().x - 8.0f,
+	                                            ImGui::GetWindowHeight() * 0.52f), 64.0f, 512.0f);
+	ImGui::BeginChild("previewViewport", ImVec2(0, previewSize + 8.0f), ImGuiChildFlags_None,
+	                  ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+	ImGui::Image(static_cast<ImTextureID>(_frameBuffer->colorAttachment.id), ImVec2(previewSize, previewSize));
+	NavigatePreview();
+	ImGui::EndChild();
+	ImGui::Checkbox("Whole model preview", &_wholeModel);
+	ImGui::SameLine();
+	if (ImGui::Button("Frame model")) _frameModel = true;
+	ImGui::Separator();
+
+	ImGui::Columns(2, nullptr, false);
 
 	static std::array<char, 0x400> bitfieldTitle;
 	{
@@ -178,8 +193,6 @@ void MeshViewer::Draw() noexcept
 		return;
 	}
 	ImGui::Text("%zu submeshes", mesh->GetSubMeshes().size());
-	ImGui::Checkbox("Whole model preview", &_wholeModel);
-	if (ImGui::Button("Frame model")) _frameModel = true;
 	if (ImGui::Button("Export native L3D")) { _exportMesh = _selectedMesh; _exportModel = false; }
 	if (!mesh->IsBoned() && ImGui::Button("Export OBJ for Blender")) { _exportMesh = _selectedMesh; _exportModel = true; }
 	if (mesh->IsBoned()) ImGui::TextWrapped("Rigged mesh: native L3D export only for now.");
@@ -304,10 +317,7 @@ void MeshViewer::Draw() noexcept
 	}
 	ImGui::Columns(1);
 
-	ImGui::TextWrapped("Hover preview: WASD / Shift speed, Ctrl+W/S or Q/E pitch, middle-drag rotate, wheel zoom.");
-	const float previewSize = std::clamp(ImGui::GetContentRegionAvail().x - 8.0f, 64.0f, 512.0f);
-	ImGui::Image(static_cast<ImTextureID>(_frameBuffer->colorAttachment.id), ImVec2(previewSize, previewSize));
-	NavigatePreview();
+
 
 	ImGui::EndChild();
 
@@ -361,7 +371,7 @@ void MeshViewer::NavigatePreview()
     const bool hovered = ImGui::IsItemHovered();
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Middle)) _rotatePreview = true;
     if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle)) _rotatePreview = false;
-    const bool active = (hovered || _rotatePreview) && !io.WantTextInput && !ImGui::IsAnyItemActive();
+    const bool active = (hovered || _rotatePreview) && !io.WantTextInput && (!ImGui::IsAnyItemActive() || _rotatePreview);
     if (active)
     {
         ImGui::SetNextFrameWantCaptureKeyboard(true);

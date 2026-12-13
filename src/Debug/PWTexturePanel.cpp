@@ -10,6 +10,7 @@
 #include <imgui_stdlib.h>
 #include <algorithm>
 #include <mutex>
+#include <stdexcept>
 
 using namespace openblack;
 using namespace openblack::debug::gui;
@@ -67,7 +68,7 @@ void PWTexturePanel::Draw(entt::id_type id)
     {
         if (ImGui::Button("Export original PNG")) queue(Action::ExportOriginal);
         ImGui::SameLine();
-        if (ImGui::Button("Export current PNG")) queue(Action::ExportCurrent);
+        if (ImGui::Button("Export saved/current PNG")) queue(Action::ExportCurrent);
     }
     if (!_exported.empty())
     {

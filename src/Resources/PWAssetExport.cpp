@@ -16,14 +16,14 @@
 #include <iomanip>
 #include <locale>
 #include <stdexcept>
-#define STB_IMAGE_WRITE_IMPLEMENTATION
-#include <stb_image_write.h>
+#include <initializer_list>
+#include <stb_image_write.h> // implementation already compiled by LandIsland.cpp
 
 namespace pw
 {
+using namespace openblack;
 namespace
 {
-using namespace openblack;
 std::string SafeName(std::string value)
 {
     for (auto& c : value)
