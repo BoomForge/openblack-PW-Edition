@@ -4,6 +4,10 @@
 #include <array>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
+#include "Graphics/RendererInterface.h"
+#include "Graphics/Texture2d.h"
+#include "Locator.h"
 
 #define STBI_ONLY_PNG
 #define STBI_NO_STDIO
@@ -67,5 +71,85 @@ bool ReadPNG(const std::filesystem::path& path, Image& out, std::string& error, 
     candidate.rgba.assign(pixels.get(), pixels.get() + count);
     out = std::move(candidate);
     return true;
+}
+
+std::filesystem::path PackedPath(uint32_t id)
+{
+    const auto root = Root();
+    return root.empty() ? std::filesystem::path{} : root / "meshes" / (HexId(id) + ".png");
+}
+
+bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem::path& source,
+                 bool persist, std::string& error)
+{
+    using namespace openblack;
+    using namespace openblack::graphics;
+    std::filesystem::path temporary;
+    try
+    {
+        if (!original.pwPackId) throw std::runtime_error("Only packed object textures are supported");
+        const auto destination = PackedPath(*original.pwPackId);
+        if (destination.empty()) throw std::runtime_error("Texture override directory is not configured");
+        if (source.empty()) throw std::runtime_error("Enter a PNG file path");
+        auto input = source;
+        if (persist && std::filesystem::absolute(source).lexically_normal() != std::filesystem::absolute(destination).lexically_normal())
+        {
+            if (!std::filesystem::is_regular_file(source) || std::filesystem::file_size(source) > 64u * 1024u * 1024u)
+                throw std::runtime_error("PNG is missing or too large");
+            std::filesystem::create_directories(destination.parent_path());
+            temporary = destination;
+            temporary += ".pw-import.tmp";
+            std::filesystem::remove(temporary);
+            std::filesystem::copy_file(source, temporary);
+            input = temporary;
+        }
+        Image image;
+        if (!ReadPNG(input, image, error))
+            throw std::runtime_error(error.empty() ? "PNG file not found" : error);
+        if (uint64_t(image.width) * original.resolution.y != uint64_t(image.height) * original.resolution.x)
+            throw std::runtime_error("PNG aspect ratio must match the original texture");
+        auto replacement = Locator::rendererInterface::value().CreateTexture2d(
+            original.name, image.rgba, glm::u16vec2(image.width, image.height), 1, TextureFormat::RGBA8,
+            Wrapping::Repeat, Filter::Linear);
+        if (!replacement) throw std::runtime_error("GPU texture upload failed");
+        std::shared_ptr<Texture2d> candidate(std::move(replacement));
+        if (!temporary.empty()) std::filesystem::rename(temporary, destination);
+        original.pwReplacement = std::move(candidate);
+        error.clear();
+        return true;
+    }
+    catch (const std::exception& ex)
+    {
+        std::error_code ec;
+        if (!temporary.empty()) std::filesystem::remove(temporary, ec);
+        error = ex.what();
+        return false;
+    }
+}
+
+bool RestorePacked(openblack::graphics::Texture2d& original, std::string& error)
+{
+    try
+    {
+        if (!original.pwPackId) throw std::runtime_error("Not a packed object texture");
+        const auto path = PackedPath(*original.pwPackId);
+        if (path.empty()) throw std::runtime_error("Texture override directory is not configured");
+        if (std::filesystem::exists(path))
+        {
+            auto backup = path;
+            backup += ".disabled";
+            for (unsigned i = 1; std::filesystem::exists(backup); ++i)
+                backup = path.string() + ".disabled." + std::to_string(i);
+            std::filesystem::rename(path, backup);
+        }
+        original.pwReplacement.reset();
+        error.clear();
+        return true;
+    }
+    catch (const std::exception& ex)
+    {
+        error = ex.what();
+        return false;
+    }
 }
 }

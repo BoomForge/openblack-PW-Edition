@@ -10,6 +10,7 @@
 #pragma once
 
 #include <entt/fwd.hpp>
+#include <string>
 
 #include "Window.h"
 
@@ -27,7 +28,14 @@ protected:
 	void ProcessEventAlways(const SDL_Event& event) noexcept override;
 
 private:
-	entt::id_type _selectedTexture;
+	entt::id_type _selectedTexture {};
+	std::string _sourcePath;
+	std::string _status;
+	bool _showOriginal {false};
+	enum class Pending { None, Import, Reload, Restore };
+	Pending _pending {Pending::None};
+	entt::id_type _pendingTexture {};
+	std::string _pendingPath;
 	ImGuiTextFilter _filter;
 };
 } // namespace openblack::debug::gui

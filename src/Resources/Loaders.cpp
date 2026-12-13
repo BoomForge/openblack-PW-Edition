@@ -78,33 +78,6 @@ L3DLoader::result_type L3DLoader::operator()(FromDiskTag, const std::filesystem:
 Texture2dLoader::result_type Texture2dLoader::operator()(FromPackTag, const std::string& name,
                                                          const pack::G3DTexture& g3dTexture) const
 {
-    // PW_REMASTER_TEXTURE_OVERRIDES_V2
-    const auto root = pw::Root();
-    if (!root.empty())
-    {
-        const auto path = root / "meshes" / (pw::HexId(static_cast<uint32_t>(g3dTexture.header.id)) + ".png");
-        pw::Image replacement;
-        std::string error;
-        if (pw::ReadPNG(path, replacement, error))
-        {
-            const auto originalW = g3dTexture.ddsHeader.width;
-            const auto originalH = g3dTexture.ddsHeader.height;
-            if (uint64_t(replacement.width) * originalH == uint64_t(replacement.height) * originalW)
-            {
-                auto texture = Locator::rendererInterface::value().CreateTexture2d(name, replacement.rgba,
-                    glm::u16vec2(replacement.width, replacement.height), 1, graphics::TextureFormat::RGBA8,
-                    graphics::Wrapping::Repeat, graphics::Filter::Linear);
-                if (texture)
-                {
-                    SPDLOG_LOGGER_INFO(spdlog::get("game"), "PW loaded texture override: {}", path.string());
-                    return texture;
-                }
-                error = "GPU upload failed";
-            }
-            else error = "Aspect ratio does not match original";
-        }
-        if (!error.empty()) SPDLOG_LOGGER_WARN(spdlog::get("game"), "PW ignored {}: {}", path.string(), error);
-    }
     // some assumptions:
 	// - no mipmaps
 	// - no cubemap or volume textures
@@ -132,6 +105,20 @@ Texture2dLoader::result_type Texture2dLoader::operator()(FromPackTag, const std:
 	    glm::u16vec2(static_cast<uint16_t>(g3dTexture.ddsHeader.width), static_cast<uint16_t>(g3dTexture.ddsHeader.height));
 	auto texture = Locator::rendererInterface::value().CreateTexture2d(name, g3dTexture.ddsData, resolution, 1, internalFormat,
 	                                                                   graphics::Wrapping::Repeat, graphics::Filter::Linear);
+	if (texture)
+	{
+		texture->pwPackId = g3dTexture.header.id;
+		const auto path = pw::PackedPath(g3dTexture.header.id);
+		std::error_code ec;
+		if (!path.empty() && std::filesystem::exists(path, ec))
+		{
+			std::string error;
+			if (pw::ApplyPacked(*texture, path, false, error))
+				SPDLOG_LOGGER_INFO(spdlog::get("game"), "PW loaded texture override: {}", path.string());
+			else
+				SPDLOG_LOGGER_WARN(spdlog::get("game"), "PW ignored {}: {}", path.string(), error);
+		}
+	}
 	return texture;
 }
 

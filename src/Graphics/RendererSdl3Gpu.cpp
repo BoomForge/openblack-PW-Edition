@@ -1255,7 +1255,7 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			}
 			else if (textures.Contains(primitive.skinID))
 			{
-				texture = textures.Handle(primitive.skinID).operator->();
+				texture = &textures.Handle(primitive.skinID)->Active();
 			}
 			const SDL_GPUTextureSamplerBinding diffuse {toSdl(texture->handle), toSdl(texture->samplerHandle)};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, &diffuse, 1);

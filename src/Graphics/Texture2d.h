@@ -14,6 +14,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <glm/vec2.hpp>
@@ -158,6 +159,10 @@ struct Texture2d
 	const glm::u16vec2 resolution;
 	const uint16_t numLayers;
 	const TextureFormat format;
+	// Keep the original GPU resource alive while a replacement is in use.
+	std::optional<uint32_t> pwPackId {};
+	std::shared_ptr<Texture2d> pwReplacement {};
+	[[nodiscard]] const Texture2d& Active() const noexcept { return pwReplacement ? *pwReplacement : *this; }
 };
 
 using Texture2dUniquePtr = std::unique_ptr<Texture2d, std::function<void(Texture2d*)>>;

@@ -9,6 +9,7 @@
 #include <vector>
 #include <utility>
 #include <system_error>
+namespace openblack::graphics { struct Texture2d; }
 namespace pw {
 struct Image { unsigned width=0, height=0; std::vector<uint8_t> rgba; };
 inline std::string HexId(uint32_t id) {
@@ -18,6 +19,10 @@ inline std::filesystem::path Root() {
     const char* p=std::getenv("PW_TEXTURE_ROOT");
     return p && *p ? std::filesystem::path(p) : std::filesystem::path{};
 }
+std::filesystem::path PackedPath(uint32_t id);
+bool ApplyPacked(openblack::graphics::Texture2d& original, const std::filesystem::path& source,
+                 bool persist, std::string& error);
+bool RestorePacked(openblack::graphics::Texture2d& original, std::string& error);
 bool ReadPNG(const std::filesystem::path& path, Image& out, std::string& error, unsigned maxSize=2048);
 inline uint8_t Expand5(uint16_t v) { return static_cast<uint8_t>((v<<3)|(v>>2)); }
 // LND on-disk bitfields: B 4:0, G 9:5, R 14:10, unused high bit.

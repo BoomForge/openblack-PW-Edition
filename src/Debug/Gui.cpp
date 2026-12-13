@@ -322,6 +322,17 @@ bool Gui::ShowMenu() noexcept
 			ImGui::EndMenu();
 		}
 
+		if (ImGui::BeginMenu("Assets"))
+		{
+			for (auto& window : _debugWindows)
+			{
+				const auto& name = window->GetName();
+				if (name == "Asset Models" || name == "Asset Textures")
+					if (ImGui::MenuItem(name.c_str())) window->Open();
+			}
+			ImGui::EndMenu();
+		}
+
 		if (ImGui::BeginMenu("Debug"))
 		{
 			if (ImGui::BeginMenu("Windows"))

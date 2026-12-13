@@ -35,12 +35,13 @@
 #include "Graphics/VertexBuffer.h"
 #include "Locator.h"
 #include "Resources/ResourcesInterface.h"
+#include "Resources/PWTextureOverrides.h"
 
 using namespace openblack;
 using namespace openblack::debug::gui;
 
 MeshViewer::MeshViewer() noexcept
-    : Window("MeshPack Viewer", ImVec2(950.0f, 780.0f))
+    : Window("Asset Models", ImVec2(950.0f, 780.0f))
     , _selectedMesh(resources::HashIdentifier(MeshId::Dummy))
     , _boundingBox(graphics::DebugLines::CreateBox(glm::vec4(1.0f, 0.0f, 0.0f, 0.5f)))
     , _frameBuffer(Locator::rendererInterface::value().CreateFrameBuffer(
@@ -56,7 +57,7 @@ void MeshViewer::Draw() noexcept
 	auto const& meshes = Locator::resources::value().GetMeshes();
 	auto const& animations = Locator::resources::value().GetAnimations();
 
-	_filter.Draw();
+	_filter.Draw("Search models / animations");
 	ImGui::InputScalar("Mesh flag filter", ImGuiDataType_U32, &_meshFlagFilter, nullptr, nullptr, "%08X",
 	                   ImGuiInputTextFlags_CharsHexadecimal);
 	uint32_t hoverIndex;
@@ -73,13 +74,15 @@ void MeshViewer::Draw() noexcept
 	uint32_t displayedMeshes = 0;
 
 	meshes.Each([this, &displayedMeshes](entt::id_type id, const graphics::L3DMesh& mesh) {
-		if (_filter.PassFilter(mesh.GetDebugName().c_str()) && (mesh.GetFlags() & _meshFlagFilter) != 0u)
+		if (_filter.PassFilter(mesh.GetDebugName().c_str()) && (_meshFlagFilter == 0xFFFFFFFFu || (mesh.GetFlags() & _meshFlagFilter) != 0u))
 		{
 			displayedMeshes++;
 			auto flags = mesh.GetNumSubMeshes() > 0 ? 0 : ImGuiSelectableFlags_Disabled;
 			if (ImGui::Selectable(mesh.GetDebugName().c_str(), id == _selectedMesh, flags))
 			{
 				_selectedMesh = id;
+				_selectedSubMesh = 0;
+				_selectedAnimation.reset();
 			}
 			if (ImGui::IsItemHovered())
 			{
@@ -202,6 +205,25 @@ void MeshViewer::Draw() noexcept
 
 	auto const& graphicsMesh = submesh->GetMesh();
 	ImGui::Text("Vertices %u, Indices %u", graphicsMesh.GetVertexBuffer().vertexCount, graphicsMesh.GetIndexBuffer().count);
+	if (ImGui::TreeNode("Material textures"))
+	{
+		const auto& textures = Locator::resources::value().GetTextures();
+		for (const auto& primitive : submesh->GetPrimitives())
+		{
+			if (mesh->GetSkins().contains(primitive.skinID))
+				ImGui::Text("Embedded skin 0x%X (read-only)", primitive.skinID);
+			else if (textures.Contains(primitive.skinID))
+			{
+				const auto texture = textures.Handle(primitive.skinID);
+				if (texture->pwPackId)
+					ImGui::TextWrapped("%s [0x%s]%s", texture->name.c_str(), pw::HexId(*texture->pwPackId).c_str(),
+					                   texture->pwReplacement ? " (replaced)" : "");
+				else
+					ImGui::TextUnformatted(texture->name.c_str());
+			}
+		}
+		ImGui::TreePop();
+	}
 
 	if (_selectedSubMesh >= 0 && ImGui::TreeNodeEx("Spawn"))
 	{
