@@ -155,7 +155,13 @@ void MeshViewer::Draw() noexcept
 	const auto importedCount=std::count_if(mesh->GetSubMeshes().begin(),mesh->GetSubMeshes().end(),
 	    [](const auto& sub){return sub->HasPWGeometry();});
 	ImGui::Text("Active geometry: %s (%zu replacement submeshes)", importedCount ? "Imported OBJ" : "Original L3D", static_cast<size_t>(importedCount));
-	if (importedCount)
+	if (mesh->IsPWCompleteModel())
+	{
+		ImGui::TextWrapped("Complete imported model: original LOD slots ignored. Automatic distance LOD where useful.");
+		for (const auto& part:mesh->GetSubMeshes()) if(part->HasPWGeometry())
+			ImGui::Text("LOD triangles: %u / %u",part->GetMesh().GetIndexBuffer().count/3,part->IndexForLOD(true).count/3);
+	}
+	else if (importedCount)
 	{
 		if (ImGui::Button("Render all imported parts in world"))
 		{
@@ -280,7 +286,7 @@ void MeshViewer::Draw() noexcept
 	}
 
 	auto const& submesh = mesh->GetSubMeshes()[_selectedSubMesh];
-	if (submesh->HasPWGeometry() && !submesh->IsPhysics())
+	if (!mesh->IsPWCompleteModel() && submesh->HasPWGeometry() && !submesh->IsPhysics())
 	{
 		bool visible=submesh->DrawInWorld();
 		if (ImGui::Checkbox("Render selected part in world", &visible))
@@ -346,6 +352,7 @@ void MeshViewer::Draw() noexcept
                 size_t triangles=0;
                 for (const auto& part:mesh->GetSubMeshes())
                 {
+                    if (mesh->IsPWCompleteModel() && !part->HasPWGeometry()) continue;
                     if (_wholeModel && !_previewAllLODs && !part->DrawInWorld()) continue;
                     if (!_wholeModel && part.get()!=submesh.get()) continue;
                     for (const auto& tri:part->PWUVPreview())
@@ -453,7 +460,8 @@ void MeshViewer::Draw() noexcept
 
 void MeshViewer::FrameModel(const graphics::L3DMesh& mesh)
 {
-    const auto bounds = mesh.GetBoundingBox();
+    auto bounds = mesh.GetBoundingBox();
+    if(mesh.IsPWCompleteModel()) for(const auto& part:mesh.GetSubMeshes()) if(part->HasPWGeometry()) {bounds=part->PWBounds();break;}
     auto size = bounds.Size();
     auto center = bounds.Center();
     const float extent = std::max({size.x, size.y, size.z, 0.1f});
@@ -537,6 +545,8 @@ void MeshViewer::Update() noexcept
 			if(action==ImportAction::Geometry || action==ImportAction::Both)
 			{
 				_exportStatus=pw::ImportModel(*target,_queuedImport,true)+" | Source: "+_queuedImport;
+				_frameModel=true; _wholeModel=true;
+				for(size_t i=0;i<target->GetSubMeshes().size();++i) if(target->GetSubMeshes()[i]->HasPWGeometry()) {_selectedSubMesh=static_cast<int>(i);break;}
 				if(action==ImportAction::Both)
 				{
 					try { _exportStatus+=" | "+pw::ImportBundleTextures(*target,_queuedImport); }

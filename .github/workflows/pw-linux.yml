@@ -71,6 +71,8 @@ jobs:
           /tmp/pw-texture-dimensions-test
           g++-14 -std=c++20 -Isrc pw-linux/test_visibility.cpp -o /tmp/pw-visibility-test
           /tmp/pw-visibility-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_auto_lod.cpp -o /tmp/pw-auto-lod-test
+          /tmp/pw-auto-lod-test
       - name: Configure and restore dependencies
         run: |
           cmake --preset ninja-multi-vcpkg -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache

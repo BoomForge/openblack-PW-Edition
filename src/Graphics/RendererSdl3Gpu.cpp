@@ -51,6 +51,7 @@
 #include "Resources/ResourcesInterface.h"
 #include "Texture2d.h"
 #include "VertexBuffer.h"
+#include "Resources/PWAutoLOD.h"
 #include "generated/shaders/footprint.slang.spv.h"
 #include "generated/shaders/line.slang.spv.h"
 #include "generated/shaders/object.slang.spv.h"
@@ -940,10 +941,38 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			offsets.z =
 			    mesh->IsBoned() && !mesh->GetBoneMatrices().empty() ? static_cast<uint32_t>(mesh->GetBoneMatrices().size()) : 1;
 		}
-		const MeshCamera data {viewProj, glm::vec4(extent.minimum, extent.maximum), offsets};
-		SDL_PushGPUVertexUniformData(commandBuffer, 0, &data, sizeof(data));
-		DrawMeshPrimitives(commandBuffer, renderPass, *mesh, meshPipelines, instances.count,
-		                   std::numeric_limits<uint8_t>::max(), false);
+		auto submit=[&](uint32_t first,uint32_t count,bool reduced){
+			auto batchOffsets=offsets;batchOffsets.x+=first;if(vegetation)batchOffsets.y+=first;
+			const MeshCamera data {viewProj, glm::vec4(extent.minimum, extent.maximum), batchOffsets};
+			SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));
+			DrawMeshPrimitives(commandBuffer,renderPass,*mesh,meshPipelines,count,std::numeric_limits<uint8_t>::max(),false,reduced);
+		};
+		const graphics::L3DSubMesh* lodPart=nullptr;
+		if(mesh->IsPWCompleteModel()) for(const auto& part:mesh->GetSubMeshes()) if(part->HasReducedLOD()) {lodPart=part.get();break;}
+		if(!lodPart){submit(0,instances.count,false);return;}
+		const auto cameraPosition=glm::vec3(glm::inverse(view)[3]);
+		const auto bounds=lodPart->PWBounds();
+		const auto radius=glm::length(bounds.Size())*0.5f;
+		auto far=[&](uint32_t i) {
+			const auto index=instances.offset+i;
+			const auto& m=vegetation?context.treeInstanceData.at(index).modelMatrix:context.instanceUniforms.at(index);
+			const auto center=glm::vec3(m*glm::vec4(bounds.Center(),1.0f));
+			const auto scale=std::max({glm::length(glm::vec3(m[0])),glm::length(glm::vec3(m[1])),glm::length(glm::vec3(m[2]))});
+			const auto delta=center-cameraPosition;
+			const float r=radius*scale;
+			return pw::UseReducedLOD(glm::dot(delta,delta),r*r);
+		};
+		// Keep instancing efficient: split into at most eight contiguous LOD runs.
+		struct Run{uint32_t first,count;bool reduced;};
+		std::array<Run,8> runs{};size_t runCount=0;
+		for(uint32_t i=0;i<instances.count;++i)
+		{
+			const bool reduced=far(i);
+			if(runCount&&runs[runCount-1].reduced==reduced) ++runs[runCount-1].count;
+			else if(runCount==runs.size()){submit(0,instances.count,false);return;}
+			else runs[runCount++]={i,1,reduced};
+		}
+		for(size_t i=0;i<runCount;++i)submit(runs[i].first,runs[i].count,runs[i].reduced);
 	};
 
 	{
@@ -1226,7 +1255,7 @@ void RendererSdl3Gpu::SetProfile([[maybe_unused]] bool value) noexcept
 
 void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass,
                                          const L3DMesh& mesh, const std::array<SDL_GPUGraphicsPipeline*, 6>& pipelines,
-                                         uint32_t instanceCount, uint8_t subMeshIndex, bool drawAll) const
+                                         uint32_t instanceCount, uint8_t subMeshIndex, bool drawAll, bool reduced) const
 {
 	const auto& textures = Locator::resources::value().GetTextures();
 	for (size_t index = 0; const auto& subMesh : mesh.GetSubMeshes())
@@ -1236,16 +1265,17 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 		{
 			continue;
 		}
-		if (!drawAll && !subMesh->DrawInWorld())
+		if (mesh.IsPWCompleteModel() && !subMesh->HasPWGeometry()) continue;
+		if (!mesh.IsPWCompleteModel() && !drawAll && !subMesh->DrawInWorld())
 		{
 			continue;
 		}
 		const auto& geometry = subMesh->GetMesh();
 		const SDL_GPUBufferBinding vertices {toSdl(geometry.GetVertexBuffer().handle), 0};
-		const SDL_GPUBufferBinding indices {toSdl(geometry.GetIndexBuffer().handle), 0};
+		const SDL_GPUBufferBinding indices {toSdl(subMesh->IndexForLOD(reduced).handle), 0};
 		SDL_BindGPUVertexBuffers(renderPass, 0, &vertices, 1);
 		SDL_BindGPUIndexBuffer(renderPass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-		for (const auto& primitive : subMesh->GetPrimitives())
+		for (const auto& primitive : subMesh->PrimitivesForLOD(reduced))
 		{
 			const Texture2d* texture = _whiteTexture.get();
 			if (const auto skin = mesh.GetSkins().find(primitive.skinID); skin != mesh.GetSkins().end())

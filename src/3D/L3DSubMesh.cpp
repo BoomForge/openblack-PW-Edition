@@ -10,6 +10,11 @@
 #include "L3DSubMesh.h"
 
 #include <vector>
+#include <map>
+#include <limits>
+#include <algorithm>
+#include "Resources/PWAutoLOD.h"
+#include <meshoptimizer.h>
 
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtx/component_wise.hpp>
@@ -227,40 +232,87 @@ bool L3DSubMesh::Load(const l3d::L3DFile& l3d, uint32_t meshIndex) noexcept
 
 L3DSubMesh::PWGeometry L3DSubMesh::BuildPWGeometry(const pw::ObjGroups& groups) const
 {
+    std::vector<PWPart> parts;
+    for(unsigned i=0;i<_primitives.size();++i)
+    {
+        const auto name=pw::MaterialName(_sourceIndex,i,_primitives[i].skinID);
+        const auto it=groups.find(name);
+        if(it==groups.end()) throw std::runtime_error("Missing material "+name);
+        parts.emplace_back(_primitives[i],it->second);
+    }
+    return BuildPWComplete(parts);
+}
+
+L3DSubMesh::PWGeometry L3DSubMesh::BuildPWComplete(const std::vector<PWPart>& parts) const
+{
     if (_flags.hasBones || _flags.isPhysics) throw std::runtime_error("Only static visual submeshes can be replaced");
     std::vector<EnhancedL3DVertex> vertices;
-    std::vector<uint16_t> indices;
+    std::vector<uint16_t> indices, reduced;
     PWGeometry result;
-    for (unsigned i=0; i<_primitives.size(); ++i)
+    result.bounds.minima=glm::vec3(std::numeric_limits<float>::max());
+    result.bounds.maxima=glm::vec3(std::numeric_limits<float>::lowest());
+    for(const auto& [source,group]:parts)
     {
-        auto primitive = _primitives[i];
-        const auto name = pw::MaterialName(_sourceIndex,i,primitive.skinID);
-        const auto it = groups.find(name);
-        if (it == groups.end()) throw std::runtime_error("Missing material " + name + "; retain original PW material names");
-        if (vertices.size()+it->second.size()>65535) throw std::runtime_error("Static submesh exceeds 65,535 triangle corners");
+        if(group.empty() || group.size()%3) throw std::runtime_error("Invalid triangle group");
+        auto primitive=source;
         primitive.indicesOffset=static_cast<uint32_t>(indices.size());
-        primitive.indicesCount=static_cast<uint32_t>(it->second.size());
-        for (const auto& v:it->second)
+        primitive.indicesCount=static_cast<uint32_t>(group.size());
+        const auto start=vertices.size();
+        // Weld only identical position/UV/normal tuples, preserving seams.
+        std::map<std::array<float,8>,unsigned> weld;
+        std::vector<unsigned> local;
+        for(const auto& v:group)
         {
-            indices.push_back(static_cast<uint16_t>(vertices.size()));
-            vertices.push_back({{v.p[0],v.p[1],v.p[2]},{v.uv[0],v.uv[1]},{v.n[0],v.n[1],v.n[2]},{-1,-1}});
+            const std::array<float,8> key{v.p[0],v.p[1],v.p[2],v.uv[0],v.uv[1],v.n[0],v.n[1],v.n[2]};
+            auto [it,inserted]=weld.try_emplace(key,static_cast<unsigned>(vertices.size()-start));
+            if(inserted)
+            {
+                if(vertices.size()>=65535) throw std::runtime_error("Complete model exceeds 65,535 unique vertices");
+                vertices.push_back({{v.p[0],v.p[1],v.p[2]},{v.uv[0],v.uv[1]},{v.n[0],v.n[1],v.n[2]},{-1,-1}});
+                result.bounds.minima=glm::min(result.bounds.minima,vertices.back().pos);
+                result.bounds.maxima=glm::max(result.bounds.maxima,vertices.back().pos);
+            }
+            local.push_back(it->second);
+            indices.push_back(static_cast<uint16_t>(start+it->second));
         }
-        // Sample exactly the UVs uploaded to the replacement vertex buffer, not the original mesh.
-        for (size_t j=0; j+2<it->second.size() && result.uvPreview.size()<4096; j+=3)
-            result.uvPreview.push_back({primitive.skinID, {it->second[j].uv,it->second[j+1].uv,it->second[j+2].uv}});
+        for(size_t j=0;j+2<group.size()&&result.uvPreview.size()<4096;j+=3)
+            result.uvPreview.push_back({primitive.skinID,{group[j].uv,group[j+1].uv,group[j+2].uv}});
         result.primitives.push_back(primitive);
+        auto lodPrimitive=primitive;
+        lodPrimitive.indicesOffset=static_cast<uint32_t>(reduced.size());
+        std::vector<unsigned> simplified(local.size());
+        size_t count=0;
+        // Leave alpha-cutout cards and already-small material groups intact.
+        if(pw::ShouldSimplify(local.size()/3)&&!primitive.alphaTest&&primitive.blend==Primitive::BlendMode::Disabled)
+        {
+            const float weights[5]={1.0f,1.0f,0.25f,0.25f,0.25f};
+            const size_t target=std::max<size_t>(3,(local.size()/6)*3);
+            count=meshopt_simplifyWithAttributes(simplified.data(),local.data(),local.size(),
+                &vertices[start].pos.x,vertices.size()-start,sizeof(EnhancedL3DVertex),
+                &vertices[start].uv.x,sizeof(EnhancedL3DVertex),weights,5,nullptr,target,0.01f,
+                meshopt_SimplifyLockBorder,nullptr);
+        }
+        if(pw::AcceptLOD(local.size(),count))
+            for(size_t i=0;i<count;++i) reduced.push_back(static_cast<uint16_t>(start+simplified[i]));
+        else
+            for(auto i:local) reduced.push_back(static_cast<uint16_t>(start+i));
+        lodPrimitive.indicesCount=static_cast<uint32_t>(reduced.size()-lodPrimitive.indicesOffset);
+        result.reducedPrimitives.push_back(lodPrimitive);
     }
-    if (vertices.empty()) throw std::runtime_error("No replacement geometry");
+    if(vertices.empty()) throw std::runtime_error("No replacement geometry");
     VertexDecl decl;
     decl.emplace_back(VertexAttrib::Attribute::Position, static_cast<uint8_t>(3), VertexAttrib::Type::Float);
     decl.emplace_back(VertexAttrib::Attribute::TexCoord0, static_cast<uint8_t>(2), VertexAttrib::Type::Float);
     decl.emplace_back(VertexAttrib::Attribute::Normal, static_cast<uint8_t>(3), VertexAttrib::Type::Float);
     decl.emplace_back(VertexAttrib::Attribute::Indices, static_cast<uint8_t>(2), VertexAttrib::Type::Int16);
     auto& renderer=Locator::rendererInterface::value();
-    auto vb=renderer.CreateVertexBuffer(_l3dMesh.GetDebugName()+" PW", {reinterpret_cast<const uint8_t*>(vertices.data()),vertices.size()*sizeof(vertices[0])},decl);
-    auto ib=renderer.CreateIndexBuffer(_l3dMesh.GetDebugName()+" PW", {reinterpret_cast<const uint8_t*>(indices.data()),indices.size()*sizeof(indices[0])},IndexBuffer::Type::Uint16);
-    if (!vb || !ib) throw std::runtime_error("Replacement GPU upload failed");
+    auto vb=renderer.CreateVertexBuffer(_l3dMesh.GetDebugName()+" PW",{reinterpret_cast<const uint8_t*>(vertices.data()),vertices.size()*sizeof(vertices[0])},decl);
+    auto ib=renderer.CreateIndexBuffer(_l3dMesh.GetDebugName()+" PW",{reinterpret_cast<const uint8_t*>(indices.data()),indices.size()*sizeof(indices[0])},IndexBuffer::Type::Uint16);
+    if(!vb||!ib) throw std::runtime_error("Replacement GPU upload failed");
     result.mesh=std::make_unique<graphics::Mesh>(std::move(vb),std::move(ib));
+    if(pw::AcceptLOD(indices.size(),reduced.size()))
+        result.reducedIndices=renderer.CreateIndexBuffer(_l3dMesh.GetDebugName()+" PW LOD",{reinterpret_cast<const uint8_t*>(reduced.data()),reduced.size()*sizeof(reduced[0])},IndexBuffer::Type::Uint16);
+    if(!result.reducedIndices) result.reducedPrimitives.clear();
     return result;
 }
 

@@ -356,51 +356,61 @@ std::string ImportModel(graphics::L3DMesh& mesh,const std::filesystem::path& obj
     std::ifstream stream(obj);
     if(!stream) throw std::runtime_error("Could not open OBJ");
     auto groups=ReadOBJ(stream);
-    const auto visibility=ReadVisibility(mesh);
-    std::vector<std::pair<graphics::L3DSubMesh*,graphics::L3DSubMesh::PWGeometry>> staged;
-    std::set<std::string> expected,required;
-    auto visible=[](const graphics::L3DSubMesh& s){const auto f=s.GetFlags();return !f.isPhysics&&f.status==0&&(f.lodMask&1)!=0;};
+    // An OBJ is now the complete visual model; old LOD visibility sidecars are not applied.
+    using Sub=graphics::L3DSubMesh;
+    Sub* anchor=nullptr;
+    std::map<std::string,Sub::Primitive> materials;
+    std::set<std::string> expected;
+    std::set<uint32_t> textureIds;
+    auto equalMaterial=[](const Sub::Primitive& a,const Sub::Primitive& b){
+        return a.skinID==b.skinID&&a.depthWrite==b.depthWrite&&a.alphaTest==b.alphaTest&&a.blend==b.blend&&a.modulateAlpha==b.modulateAlpha&&a.thresholdAlpha==b.thresholdAlpha&&a.alphaCutoutThreshold==b.alphaCutoutThreshold;
+    };
     for(const auto& sub:mesh.GetSubMeshes())
     {
-        if(sub->IsPhysics()) continue;
+        if(sub->IsPhysics()||sub->GetFlags().hasBones) continue;
+        if(!anchor) anchor=sub.get();
         unsigned p=0;
         for(const auto& primitive:sub->OriginalPrimitives())
         {
-            auto name=MaterialName(sub->SourceIndex(),p++,primitive.skinID);
-            expected.insert(name);
-            if(visible(*sub)) required.insert(name);
+            const auto name=MaterialName(sub->SourceIndex(),p++,primitive.skinID);
+            materials.emplace(name,primitive);expected.insert(name);textureIds.insert(primitive.skinID);
         }
     }
+    if(!anchor||materials.empty()) throw std::runtime_error("No static visual material available");
     NormalizeMaterials(groups,expected);
-    // A single visible material has an unambiguous binding even if the artist
-    // renames its Blender material. Never guess mappings for multiple slots.
-    bool remapped=false;
-    if(groups.size()==1&&required.size()==1&&!expected.contains(groups.begin()->first))
+    std::vector<Sub::PWPart> parts;
+    size_t corners=0;
+    for(auto& [name,vertices]:groups)
     {
-        auto entry=groups.extract(groups.begin());entry.key()=*required.begin();groups.insert(std::move(entry));remapped=true;
-    }
-    for(const auto& [name,vertices]:groups)
-        if(!expected.contains(name)) throw std::runtime_error("Unknown OBJ material '"+name+"'; expected PW material names from export");
-    for(const auto& name:required)
-        if(!groups.contains(name)) throw std::runtime_error("Missing visible material '"+name+"'; export the edited visible model with its material slots");
-    size_t corners=0, visibleCount=0;
-    std::vector<graphics::L3DSubMesh*> omitted;
-    for(const auto& sub:mesh.GetSubMeshes())
-    {
-        if(sub->IsPhysics()) continue;
-        unsigned p=0;size_t found=0,partCorners=0;
-        for(const auto& primitive:sub->OriginalPrimitives())
+        std::optional<Sub::Primitive> binding;
+        if(auto it=materials.find(name);it!=materials.end()) binding=it->second;
+        else
         {
-            const auto it=groups.find(MaterialName(sub->SourceIndex(),p++,primitive.skinID));
-            if(it!=groups.end()){++found;partCorners+=it->second.size();}
+            // Allow arbitrary grouping / renamed slots if the original material
+            // is uniquely identifiable by its texture ID and rendering settings.
+            std::optional<uint32_t> id;
+            const auto mark=name.rfind("texture_");
+            if(mark!=std::string::npos)
+            {
+                const auto token=name.substr(mark+8);
+                try {size_t used=0;const auto value=std::stoull(token,&used,16);if(used==token.size()&&value<=0xffffffffu)id=static_cast<uint32_t>(value);}catch(const std::exception&){}
+            }
+            else if(textureIds.size()==1) id=*textureIds.begin();
+            if(id) for(const auto& [original,p]:materials)
+            {
+                if(p.skinID!=*id) continue;
+                if(!binding) binding=p;
+                else if(!equalMaterial(*binding,p)) throw std::runtime_error("Ambiguous material '"+name+"'; retain one exported PW material name");
+            }
         }
-        if(!found){omitted.push_back(sub.get());continue;}
-        if(found!=sub->OriginalPrimitives().size()) throw std::runtime_error("Incomplete material layout in submesh "+std::to_string(sub->SourceIndex()));
-        staged.emplace_back(sub.get(),sub->BuildPWGeometry(groups));
-        corners+=partCorners;
-        if(visible(*sub)) ++visibleCount;
+        if(!binding) throw std::runtime_error("Unmapped material '"+name+"'; use an exported PW material name or texture ID");
+        corners+=vertices.size();
+        // Merge compatible materials to reduce draw calls, without changing UVs.
+        auto part=std::find_if(parts.begin(),parts.end(),[&](const auto& p){return equalMaterial(p.first,*binding);});
+        if(part==parts.end()) parts.emplace_back(*binding,std::move(vertices));
+        else part->second.insert(part->second.end(),vertices.begin(),vertices.end());
     }
-    if(staged.empty()||(!required.empty()&&!visibleCount)) throw std::runtime_error("No visible replacement geometry imported");
+    auto geometry=anchor->BuildPWComplete(parts);
     if(persist && std::filesystem::absolute(obj).lexically_normal()!=std::filesystem::absolute(destination).lexically_normal())
     {
         std::filesystem::create_directories(destination.parent_path());
@@ -408,12 +418,12 @@ std::string ImportModel(graphics::L3DMesh& mesh,const std::filesystem::path& obj
         try { std::filesystem::copy_file(obj,tmp,std::filesystem::copy_options::overwrite_existing); std::filesystem::rename(tmp,destination); }
         catch(...) { std::error_code ec; std::filesystem::remove(tmp,ec); throw; }
     }
-    for(auto* sub:omitted) sub->RestorePWGeometry();
-    for(auto& [sub,geometry]:staged) sub->SetPWGeometry(std::move(geometry));
-    ApplyVisibility(mesh,visibility);
-    visibleCount=0;
-    for(const auto& [sub,geometry]:staged) if(sub->DrawInWorld()) ++visibleCount;
-    const auto status=std::to_string(staged.size())+" submeshes replaced ("+std::to_string(visibleCount)+" visible), "+std::to_string(corners/3)+" triangles with OBJ UVs; "+std::to_string(omitted.size())+" unused submeshes kept original"+(remapped?"; single material mapped automatically":"");
+    for(const auto& sub:mesh.GetSubMeshes()) sub->RestorePWGeometry();
+    anchor->SetPWGeometry(std::move(geometry));
+    anchor->SetPWWorldVisibility(true);
+    mesh.SetPWCompleteModel(true);
+    const auto status="Complete OBJ: "+std::to_string(corners/3)+" triangles, "+std::to_string(parts.size())+" material groups; "+(anchor->HasReducedLOD()?"automatic reduced LOD generated":"full detail retained (low-poly / protected geometry)");
+
     SPDLOG_LOGGER_INFO(spdlog::get("game"), "PW OBJ import {} from {}: {}",mesh.GetDebugName(),obj.string(),status);
     return status;
 }
@@ -428,6 +438,7 @@ void RestoreModel(graphics::L3DMesh& mesh)
         std::filesystem::rename(path,backup);
     }
     for(const auto& sub:mesh.GetSubMeshes()) sub->RestorePWGeometry();
+    mesh.SetPWCompleteModel(false);
     const auto visibilityPath=VisibilityPath(mesh);
     if(std::filesystem::exists(visibilityPath)) {
         auto backup=visibilityPath; backup+=".disabled";

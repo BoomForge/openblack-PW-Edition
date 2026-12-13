@@ -17,6 +17,7 @@
 #include <L3DFile.h>
 #include "Resources/PWObjImport.h"
 #include "Resources/PWVisibility.h"
+#include "Graphics/IndexBuffer.h"
 #include "Graphics/Mesh.h"
 
 #include "AxisAlignedBoundingBox.h"
@@ -64,11 +65,24 @@ public:
 	[[nodiscard]] const std::vector<Primitive>& OriginalPrimitives() const { return _primitives; }
 	[[nodiscard]] uint32_t SourceIndex() const { return _sourceIndex; }
 	struct PWUVTriangle { uint32_t skinID; std::array<std::array<float,2>,3> uv; };
-	struct PWGeometry { std::unique_ptr<graphics::Mesh> mesh; std::vector<Primitive> primitives; std::vector<PWUVTriangle> uvPreview; };
+	struct PWGeometry {
+	    std::unique_ptr<graphics::Mesh> mesh;
+	    std::vector<Primitive> primitives;
+	    std::vector<PWUVTriangle> uvPreview;
+	    IndexBufferUniquePtr reducedIndices;
+	    std::vector<Primitive> reducedPrimitives;
+	    AxisAlignedBoundingBox bounds {};
+	};
+	using PWPart = std::pair<Primitive, std::vector<pw::ObjVertex>>;
+	PWGeometry BuildPWComplete(const std::vector<PWPart>& parts) const;
+	[[nodiscard]] bool HasReducedLOD() const { return bool(_pwReducedIndices); }
+	[[nodiscard]] const IndexBuffer& IndexForLOD(bool reduced) const { return reduced && _pwReducedIndices ? *_pwReducedIndices : GetMesh().GetIndexBuffer(); }
+	[[nodiscard]] const std::vector<Primitive>& PrimitivesForLOD(bool reduced) const { return reduced && _pwReducedIndices ? _pwReducedPrimitives : GetPrimitives(); }
+	[[nodiscard]] const AxisAlignedBoundingBox& PWBounds() const { return _pwBounds; }
 	[[nodiscard]] const std::vector<PWUVTriangle>& PWUVPreview() const { return _pwUVPreview; }
 	PWGeometry BuildPWGeometry(const pw::ObjGroups& groups) const;
-	void SetPWGeometry(PWGeometry geometry) { _pwMesh = std::move(geometry.mesh); _pwPrimitives = std::move(geometry.primitives); _pwUVPreview = std::move(geometry.uvPreview); }
-	void RestorePWGeometry() { _pwMesh.reset(); _pwPrimitives.clear(); _pwUVPreview.clear(); _pwWorldVisible.reset(); }
+	void SetPWGeometry(PWGeometry geometry) { _pwMesh = std::move(geometry.mesh); _pwPrimitives = std::move(geometry.primitives); _pwUVPreview = std::move(geometry.uvPreview); _pwReducedIndices = std::move(geometry.reducedIndices); _pwReducedPrimitives = std::move(geometry.reducedPrimitives); _pwBounds=geometry.bounds; }
+	void RestorePWGeometry() { _pwMesh.reset(); _pwPrimitives.clear(); _pwUVPreview.clear(); _pwWorldVisible.reset(); _pwReducedIndices.reset(); _pwReducedPrimitives.clear(); }
 	[[nodiscard]] bool HasPWGeometry() const { return bool(_pwMesh); }
 	[[nodiscard]] bool DrawInWorld() const { return pw::DrawWorldPart(_flags.isPhysics,_flags.status,_flags.lodMask,HasPWGeometry(),_pwWorldVisible); }
 	[[nodiscard]] std::optional<bool> PWWorldVisibility() const { return _pwWorldVisible; }
@@ -84,6 +98,9 @@ private:
 	std::vector<Primitive> _pwPrimitives;
 	std::vector<PWUVTriangle> _pwUVPreview;
 	std::optional<bool> _pwWorldVisible;
+	IndexBufferUniquePtr _pwReducedIndices;
+	std::vector<Primitive> _pwReducedPrimitives;
+	AxisAlignedBoundingBox _pwBounds {};
 	uint32_t _sourceIndex = 0;
 	std::vector<Primitive> _primitives;
 
