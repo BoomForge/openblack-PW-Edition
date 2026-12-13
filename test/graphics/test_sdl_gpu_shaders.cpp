@@ -15,10 +15,12 @@
 #include "generated/shaders/footprint.slang.spv.h"
 #include "generated/shaders/line.slang.spv.h"
 #include "generated/shaders/post.slang.spv.h"
+#include "generated/shaders/terrain.slang.spv.h"
 #include "generated/shaders/sky.slang.spv.h"
 #include "generated/shaders/sprite.slang.spv.h"
 #include "generated/shaders/vegetation.slang.spv.h"
 
+static_assert(k_TerrainVertexShaderCreateInfo.num_samplers == 1);
 static_assert(k_PostVertexBufferDescriptionByVertex.pitch == 8);
 static_assert(k_PostFragmentShaderCreateInfo.num_samplers == 3);
 static_assert(k_PostFragmentShaderCreateInfo.num_uniform_buffers == 1);

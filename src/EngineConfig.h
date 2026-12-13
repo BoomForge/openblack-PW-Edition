@@ -73,6 +73,10 @@ struct EngineConfig
 	float pwPBRStrength {0.65f};
 	float pwPBRSpecular {0.65f};
 	float pwTerrainLight {0.55f};
+	float pwTerrainNormalSmooth {1.0f};
+	float pwSaturation {0.08f};
+	float pwTemperature {0.0f};
+	float pwVignette {0.06f};
 	bool pwCoastalAOProtection {true};
 	float pwContrast {0.18f};
 	int pwShadowQuality {1}; // 0 off, 1 512, 2 1024, 3 2048

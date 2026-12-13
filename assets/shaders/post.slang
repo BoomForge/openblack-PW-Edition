@@ -12,7 +12,8 @@ struct PostSettings {
     float4 look; // contrast, high-quality PCF, max receiver gradient, fallback bias
     float4 viewCol0,viewCol1,viewCol2,viewCol3;
     float4 lightCol0,lightCol1,lightCol2,lightCol3;
-    float4 shadowTuning; // depth transition, diagnostic mask, terrain caster mode, spare
+    float4 shadowTuning; // depth transition, diagnostic mask, terrain caster mode, subtexel filter
+    float4 finish; // saturation, temperature, vignette, spare
 }
 [[vk::binding(0, 2)]] Sampler2D sceneColor;
 [[vk::binding(1, 2)]] Sampler2D sceneDepth;
@@ -67,7 +68,7 @@ float3 shadowPosition(float2 uv,float z)
     float3 light=clip.xyz/max(clip.w,0.00001);
     return float3(light.x*0.5+0.5,0.5-light.y*0.5,light.z);
 }
-float shadowCompare(float2 uv,float3 receiver,float2 slope,float bias)
+float shadowCompareTexel(float2 uv,float3 receiver,float2 slope,float bias)
 {
     // The depth sampler is nearest/clamped. Compare at the actual texel centre.
     float texel=settings.shadowInfo.y;
@@ -78,6 +79,20 @@ float shadowCompare(float2 uv,float3 receiver,float2 slope,float bias)
     // A short continuous depth transition reduces quantization noise rather
     // than turning a single inaccurate comparison into a fully dark texel.
     return smoothstep(bias,bias+max(settings.shadowTuning.x,0.000001),caster-planeDepth);
+}
+float shadowCompare(float2 uv,float3 receiver,float2 slope,float bias)
+{
+    if(settings.shadowTuning.w<0.5) return shadowCompareTexel(uv,receiver,slope,bias);
+    // Interpolate four depth *comparisons*, not four raw depths, for fractional-texel PCF.
+    float stepUV=settings.shadowInfo.y;
+    float2 grid=uv/stepUV-0.5;
+    float2 fraction=frac(grid);
+    float2 base=(floor(grid)+0.5)*stepUV;
+    float a=shadowCompareTexel(base,receiver,slope,bias);
+    float b=shadowCompareTexel(base+float2(stepUV,0),receiver,slope,bias);
+    float c=shadowCompareTexel(base+float2(0,stepUV),receiver,slope,bias);
+    float d=shadowCompareTexel(base+stepUV,receiver,slope,bias);
+    return lerp(lerp(a,b,fraction.x),lerp(c,d,fraction.x),fraction.y);
 }
 float directionalShadow(float3 receiver,float2 slope,float bias)
 {
@@ -269,5 +284,12 @@ float4 fragmentMain(VOut input) : SV_Target
     float amount=clamp(settings.look.x,-1.0,1.0);
     float target=amount>=0.0?lerp(l,smoothstep(0.0,1.0,l),amount):lerp(l,0.5+(l-0.5)*0.6,-amount);
     result+=target-l;
+    float lum=luminance(result);
+    result=lerp(float3(lum,lum,lum),result,1.0+clamp(settings.finish.x,-1.0,0.6));
+    float warmth=clamp(settings.finish.y,-1.0,1.0);
+    result*=float3(1.0+0.12*warmth,1.0+0.025*warmth,1.0-0.12*warmth);
+    float2 centered=uv*2.0-1.0;
+    float vignette=smoothstep(0.35,1.65,dot(centered,centered));
+    result*=1.0-vignette*saturate(settings.finish.z)*0.4;
     return float4(saturate(result),1.0);
 }

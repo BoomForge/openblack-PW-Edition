@@ -23,6 +23,7 @@ struct VOut
     float waterAlpha;
     float distance;
     float3 worldPosition;
+    float3 smoothNormal;
 }
 
 struct Camera
@@ -35,6 +36,7 @@ struct Block
 {
     float4 positionAndSize;
     float4 islandExtent;
+    float4 heightGrid; // resolution xy, cell size, height range
 }
 
 struct Terrain
@@ -44,6 +46,7 @@ struct Terrain
     float4 surface;
 }
 
+[[vk::binding(0, 0)]] Sampler2D terrainHeight;
 [[vk::binding(0, 1)]] ConstantBuffer<Camera> camera;
 [[vk::binding(1, 1)]] ConstantBuffer<Block> block;
 [[vk::binding(0, 3)]] ConstantBuffer<Terrain> terrain;
@@ -76,6 +79,15 @@ VOut vertexMain(Vertex input)
     output.waterAlpha = input.waterAlpha;
     output.distance = mul(camera.view, worldPosition).z;
     output.worldPosition=worldPosition.xyz;
+    // Sample the same global height grid at shared vertices, across block boundaries.
+    float2 grid=(worldPosition.xz-block.islandExtent.xy)/block.heightGrid.z;
+    float2 stepUV=1.0/block.heightGrid.xy;
+    float2 uv=(grid+0.5)*stepUV;
+    float hx0=terrainHeight.SampleLevel(uv-float2(stepUV.x,0),0).r;
+    float hx1=terrainHeight.SampleLevel(uv+float2(stepUV.x,0),0).r;
+    float hz0=terrainHeight.SampleLevel(uv-float2(0,stepUV.y),0).r;
+    float hz1=terrainHeight.SampleLevel(uv+float2(0,stepUV.y),0).r;
+    output.smoothNormal=normalize(float3((hx0-hx1)*block.heightGrid.w,2.0*block.heightGrid.z,(hz0-hz1)*block.heightGrid.w));
     return output;
 }
 
@@ -130,11 +142,14 @@ float4 fragmentMain(VOut input) : SV_Target
         float3 second = materials.Sample(float3(input.uv, input.secondMaterialID[i])).rgb;
         color += lerp(first, second, input.materialBlend[i]) * input.weight[i];
     }
+    float3 face=cross(ddx(input.worldPosition),ddy(input.worldPosition));
+    float3 geometric=face*rsqrt(max(dot(face,face),0.000001));
+    if(geometric.y<0.0) geometric=-geometric;
+    float3 smooth=normalize(input.smoothNormal);
+    float3 surfaceNormal=normalize(lerp(geometric,smooth,saturate(terrain.surface.y)));
     if(terrain.skyAndBump.w>0.001)
     {
-        float3 face=cross(ddx(input.worldPosition),ddy(input.worldPosition));
-        float3 n=face*rsqrt(max(dot(face,face),0.000001));
-        if(n.y<0.0) n=-n;
+        float3 n=surfaceNormal;
         float h=dot(color,float3(0.299,0.587,0.114));
         float3 bump=reliefNormal(n,input.worldPosition,h,0.45);
         float3 light=normalize(float3(-0.55,0.65,-0.38));
@@ -149,9 +164,7 @@ float4 fragmentMain(VOut input) : SV_Target
     }
     if(terrain.eyeAndPBR.w>0.001)
     {
-        float3 face=cross(ddx(input.worldPosition),ddy(input.worldPosition));
-        float3 n=face*rsqrt(max(dot(face,face),0.000001));
-        if(n.y<0.0) n=-n;
+        float3 n=surfaceNormal;
         float3 v=normalize(terrain.eyeAndPBR.xyz-input.worldPosition+float3(0.00001,0,0));
         float3 light=normalize(float3(-0.55,0.65,-0.38));
         float height=dot(color,float3(0.299,0.587,0.114));

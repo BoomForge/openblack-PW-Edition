@@ -3,7 +3,7 @@
 #include <algorithm>
 namespace pw {
 constexpr unsigned ShadowMapSize(int quality) noexcept {
-    return quality==1?512u:quality==2?1024u:quality==3?2048u:0u;
+    return quality==1?512u:quality==2?1024u:quality==3?2048u:quality==4?4096u:0u;
 }
 constexpr float ShadowBias(float radius,unsigned size,float depthRange) noexcept {
     return size&&depthRange>0 ? std::max(0.45f,1.2f*radius/float(size))/depthRange : 0.0f;

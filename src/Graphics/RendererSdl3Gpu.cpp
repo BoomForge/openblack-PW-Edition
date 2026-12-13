@@ -833,7 +833,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	float shadowBias=0.0f, shadowGradientLimit=0.0f, shadowFallbackBias=0.0f, shadowTransition=0.0f;
 	bool shadowReady=false;
 	bool hdr=config.pwHDR&&_hdrAvailable;
-	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
+	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||std::abs(config.pwSaturation)>0.001f||std::abs(config.pwTemperature)>0.001f||config.pwVignette>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
 	const auto sdrFormat=fromSdl(SDL_GetGPUSwapchainTextureFormat(_gpuDevice.get(),reinterpret_cast<SDL_Window*>(window.GetHandle())));
 	const auto sceneFormat=hdr?TextureFormat::RGBA16F:sdrFormat;
 	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution||_postScene->colorFormat!=sceneFormat))
@@ -912,7 +912,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		SDL_BindGPUFragmentSamplers(pass,0,bindings,3);
 		const auto& proj=drawDesc.camera->GetProjectionMatrix();
 		const auto inverseView=glm::inverse(drawDesc.camera->GetViewMatrix(Camera::Interpolation::Current));
-		const std::array<glm::vec4,17> settings{{
+		const std::array<glm::vec4,18> settings{{
 		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
 		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
 		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
@@ -923,7 +923,8 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		    {contrast,config.pwShadowQuality>=2?1.0f:0.0f,shadowGradientLimit,shadowFallbackBias},
 		    inverseView[0],inverseView[1],inverseView[2],inverseView[3],
 		    lightViewProjection[0],lightViewProjection[1],lightViewProjection[2],lightViewProjection[3],
-		    {shadowTransition,config.pwShadowDebug&&shadowReady?1.0f:0.0f,config.pwTerrainCastsShadows?1.0f:0.0f,0.0f}
+		    {shadowTransition,config.pwShadowDebug&&shadowReady?1.0f:0.0f,config.pwTerrainCastsShadows?1.0f:0.0f,config.pwShadowQuality>=3?1.0f:0.0f},
+		    {config.pwSaturation,config.pwTemperature,config.pwVignette,0.0f}
 		}};
 		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
 		DrawGeometry(pass,_postPipeline,*_spriteQuad);
@@ -1100,12 +1101,16 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness), shadow?0.0f:Locator::config::value().pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
 			const auto& materialConfig=Locator::config::value();
-			const std::array<glm::vec4,3> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,0,0,0}}};
+			const std::array<glm::vec4,3> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0}}};
 			SDL_PushGPUFragmentUniformData(commandBuffer,0,terrainSettings.data(),sizeof(terrainSettings));
+			const auto& terrainHeight=island.GetHeightMap();
+			const SDL_GPUTextureSamplerBinding terrainHeightBinding{toSdl(terrainHeight.handle),toSdl(terrainHeight.samplerHandle)};
+			SDL_BindGPUVertexSamplers(renderPass,0,&terrainHeightBinding,1);
 			struct BlockData
 			{
 				glm::vec4 positionAndSize;
 				glm::vec4 islandExtent;
+				glm::vec4 heightGrid;
 			};
 			const auto extent = island.GetExtent();
 			for (const auto& block : island.GetBlocks())
@@ -1113,7 +1118,8 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 				const BlockData data {glm::vec4(block.GetMapPosition(),
 				                                LandIslandInterface::k_CellSize * LandIslandInterface::k_CellCount,
 				                                LandIslandInterface::k_CellSize * LandIslandInterface::k_CellCount),
-				                      glm::vec4(extent.minimum, extent.maximum)};
+				                      glm::vec4(extent.minimum, extent.maximum),
+				                      glm::vec4(float(terrainHeight.resolution.x),float(terrainHeight.resolution.y),LandIslandInterface::k_CellSize,255.0f*LandIslandInterface::k_HeightUnit)};
 				SDL_PushGPUVertexUniformData(commandBuffer, 1, &data, sizeof(data));
 				DrawGeometry(renderPass, pipelines.terrain, block.GetMesh());
 			}
