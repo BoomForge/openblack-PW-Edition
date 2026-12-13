@@ -30,6 +30,11 @@
     X(float,pwPBRSpecular,0,1) \
     X(float,pwTerrainLight,0,1) \
     X(float,pwTerrainNormalSmooth,0,1) \
+    X(float,pwTerrainTextureScale,0.25,16) \
+    X(float,pwTerrainBumpScale,0.25,16) \
+    X(float,pwTerrainDetailScale,1,64) \
+    X(float,pwTerrainBumpAmount,0,1) \
+    X(float,pwTerrainDetailAmount,0,1) \
     X(float,pwSaturation,-1,0.6) \
     X(float,pwTemperature,-1,1) \
     X(float,pwVignette,0,1) \

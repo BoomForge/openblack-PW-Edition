@@ -11,4 +11,11 @@ int main()
     auto npot=pw::BuildRGBA8MipChain(odd,3,1);
     assert(npot.levels.size()==2&&npot.pixels[12]==30&&npot.pixels[13]==60&&npot.pixels[14]==90&&npot.pixels[15]==255);
     assert(pw::BuildRGBA8MipChain(odd,4,4).levels.empty());
+    std::array<uint8_t,32> two{};
+    for(size_t i=0;i<16;i+=4){two[i]=255;two[i+3]=255;two[i+17]=255;two[i+19]=255;}
+    auto array=pw::BuildRGBA8ArrayMipChain(two,2,2,2);
+    assert(array.levels.size()==2&&array.pixels.size()==40);
+    assert(array.pixels[16]==255&&array.pixels[17]==0);
+    assert(array.pixels[36]==0&&array.pixels[37]==255);
+    assert(pw::BuildRGBA8ArrayMipChain(two,2,2,3).levels.empty());
 }

@@ -134,7 +134,7 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
 	                                        rgba5TextureData.size() * sizeof(rgba5TextureData[0]));
 	_materialArray = renderer.CreateTexture2d("LandIslandMaterialArray", materialArrayMem,
 	                                          glm::u16vec2(lnd::LNDMaterial::k_Width, lnd::LNDMaterial::k_Height),
-	                                          materialCount, TextureFormat::BGR5A1, Wrapping::ClampEdge, Filter::Linear);
+	                                          materialCount, TextureFormat::BGR5A1, Wrapping::Repeat, Filter::Linear);
 
     // Keep original disk-derived pixels for reversible live terrain edits.
     _pwOriginalLayers=std::move(rgba5TextureData);
@@ -349,7 +349,7 @@ graphics::Texture2dUniquePtr LandIsland::BuildPWArray(unsigned layer,const pw::I
         image={};
     }
     return Locator::rendererInterface::value().CreateTexture2d("PW Landscape Materials",pixels,glm::u16vec2(size,size),
-        static_cast<uint16_t>(count),TextureFormat::RGBA8,Wrapping::ClampEdge,Filter::Linear);
+        static_cast<uint16_t>(count),TextureFormat::RGBA8,Wrapping::Repeat,Filter::TerrainMipmap);
 }
 bool LandIsland::PWChangeLayer(unsigned layer,const std::filesystem::path& source,PWLayerAction action,std::string& error)
 {

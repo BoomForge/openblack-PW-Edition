@@ -10,12 +10,12 @@ int unrelated=42;
 int main(){
     auto dir=std::filesystem::temp_directory_path()/("pw-visual-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     auto path=dir/"visual-custom.cfg";
-    Config a,b; a.pwShadowQuality=4;a.pwTerrainNormalSmooth=0.75f;a.pwTemperature=-0.4f;a.pwPBR=true;a.pwDistanceDOF=0.25f;a.pwDOFStart=300.0f;a.pwDOFRange=800.0f;
+    Config a,b; a.pwShadowQuality=4;a.pwTerrainNormalSmooth=0.75f;a.pwTemperature=-0.4f;a.pwPBR=true;a.pwDistanceDOF=0.25f;a.pwDOFStart=300.0f;a.pwDOFRange=800.0f;a.pwTerrainTextureScale=4.5f;a.pwTerrainBumpScale=2.0f;a.pwTerrainDetailScale=24.0f;a.pwTerrainBumpAmount=0.75f;a.pwTerrainDetailAmount=0.25f;
     std::string error;
     assert(pw::SaveVisualSettings(a,path,error));
     b.unrelated=99;
     assert(pw::LoadVisualSettings(b,path,error));
-    assert(b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.75f&&b.pwTemperature==-0.4f&&b.pwPBR&&b.pwDistanceDOF==0.25f&&b.pwDOFStart==300.0f&&b.pwDOFRange==800.0f&&b.unrelated==99);
+    assert(b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.75f&&b.pwTemperature==-0.4f&&b.pwPBR&&b.pwDistanceDOF==0.25f&&b.pwDOFStart==300.0f&&b.pwDOFRange==800.0f&&b.pwTerrainTextureScale==4.5f&&b.pwTerrainBumpScale==2.0f&&b.pwTerrainDetailScale==24.0f&&b.pwTerrainBumpAmount==0.75f&&b.pwTerrainDetailAmount==0.25f&&b.unrelated==99);
     {std::ofstream out(path);out<<"PW_VISUAL_1\npwShadowQuality 999\npwTerrainNormalSmooth 0.3\n";}
     assert(pw::LoadVisualSettings(b,path,error)&&b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.3f);
     {std::ofstream out(path);out<<"PW_VISUAL_1\npwShadowQuality 1\npwTerrainNormalSmooth invalid\n";}

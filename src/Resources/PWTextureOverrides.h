@@ -1,6 +1,8 @@
 // PW Remastered extension for OpenBlack. GPL-3.0-or-later.
 #pragma once
 #include <cstdint>
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <filesystem>
 #include <iomanip>
@@ -51,11 +53,38 @@ inline void DecodeBGR5A1(uint16_t v, uint8_t* out) {
     out[0]=Expand5((v>>10)&31); out[1]=Expand5((v>>5)&31); out[2]=Expand5(v&31); out[3]=255;
 }
 inline Image ResizeRGBA(const Image& source,unsigned size) {
-    Image out; out.width=out.height=size; out.rgba.resize(size_t(size)*size*4);
+    if(!size||!source.width||!source.height||source.rgba.size()!=size_t(source.width)*source.height*4) return {};
+    if(source.width==size&&source.height==size) return source;
+    Image out; out.width=out.height=size;out.rgba.resize(size_t(size)*size*4);
     for(unsigned y=0;y<size;++y) for(unsigned x=0;x<size;++x) {
-        const auto si=(size_t(y)*source.height/size*source.width+size_t(x)*source.width/size)*4;
         const auto di=(size_t(y)*size+x)*4;
-        for(unsigned c=0;c<4;++c) out.rgba[di+c]=source.rgba[si+c];
+        // Box-average downsampling to preserve detail rather than pick one texel.
+        if(source.width>=size&&source.height>=size)
+        {
+            uint32_t sums[4]{},count=0;
+            for(unsigned sy=y*source.height/size;sy<(y+1)*source.height/size;++sy)
+                for(unsigned sx=x*source.width/size;sx<(x+1)*source.width/size;++sx)
+                {
+                    const auto si=(size_t(sy)*source.width+sx)*4;
+                    for(unsigned c=0;c<4;++c) sums[c]+=source.rgba[si+c];
+                    ++count;
+                }
+            for(unsigned c=0;c<4;++c) out.rgba[di+c]=static_cast<uint8_t>((sums[c]+count/2)/count);
+        }
+        else
+        {
+            // Bilinear upsampling with wrapped neighbours for seamless terrain.
+            const float fx=(float(x)+0.5f)*source.width/size-0.5f;
+            const float fy=(float(y)+0.5f)*source.height/size-0.5f;
+            const int ix=static_cast<int>(std::floor(fx)),iy=static_cast<int>(std::floor(fy));
+            auto wrap=[](int a,unsigned n){return unsigned((a+int(n))%int(n));};
+            const float tx=fx-ix,ty=fy-iy;
+            for(unsigned c=0;c<4;++c)
+            {
+                auto at=[&](int xx,int yy){return float(source.rgba[(size_t(wrap(yy,source.height))*source.width+wrap(xx,source.width))*4+c]);};
+                out.rgba[di+c]=static_cast<uint8_t>(std::lerp(std::lerp(at(ix,iy),at(ix+1,iy),tx),std::lerp(at(ix,iy+1),at(ix+1,iy+1),tx),ty)+0.5f);
+            }
+        }
     }
     return out;
 }

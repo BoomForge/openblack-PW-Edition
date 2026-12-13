@@ -1099,11 +1099,12 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 			const std::array<glm::mat4, 2> cameraData {view, viewProj};
 			const float softness=std::clamp(Locator::config::value().pwTerrainSoftness,0.0f,1.0f);
-			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness),
-			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness), shadow?0.0f:Locator::config::value().pwTerrainLight};
+			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness)*Locator::config::value().pwTerrainBumpAmount,
+			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness)*Locator::config::value().pwTerrainDetailAmount, shadow?0.0f:Locator::config::value().pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
 			const auto& materialConfig=Locator::config::value();
-			const std::array<glm::vec4,3> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0}}};
+			const std::array<glm::vec4,4> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0},
+			    {std::clamp(materialConfig.pwTerrainTextureScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainBumpScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainDetailScale,1.0f,64.0f),0.0f}}};
 			SDL_PushGPUFragmentUniformData(commandBuffer,0,terrainSettings.data(),sizeof(terrainSettings));
 			const auto& terrainHeight=island.GetHeightMap();
 			const SDL_GPUTextureSamplerBinding terrainHeightBinding{toSdl(terrainHeight.handle),toSdl(terrainHeight.samplerHandle)};
@@ -1809,11 +1810,21 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 		memory = decoded;
 	}
 	pw::MipChain mipChain;
-	if((filter==Filter::LinearMipmap||filter==Filter::LinearDataMipmap)&&layers==1&&format==TextureFormat::RGBA8&&resolution.x<=2048&&resolution.y<=2048)
+	try
 	{
-		mipChain=pw::BuildRGBA8MipChain(memory,resolution.x,resolution.y,filter!=Filter::LinearDataMipmap);
-		if(!mipChain.levels.empty()) memory=mipChain.pixels;
+		if(filter==Filter::TerrainMipmap&&format==TextureFormat::RGBA8)
+			mipChain=pw::BuildRGBA8ArrayMipChain(memory,resolution.x,resolution.y,layers);
+		else if((filter==Filter::LinearMipmap||filter==Filter::LinearDataMipmap)&&layers==1&&format==TextureFormat::RGBA8&&resolution.x<=2048&&resolution.y<=2048)
+			mipChain=pw::BuildRGBA8MipChain(memory,resolution.x,resolution.y,filter!=Filter::LinearDataMipmap);
 	}
+	catch(const std::exception& e)
+	{
+		SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"Mip generation fallback for {}: {}",name,e.what());
+		mipChain={};
+	}
+	if(!mipChain.levels.empty()) memory=mipChain.pixels;
+	else if(filter==Filter::TerrainMipmap)
+		SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"Terrain mip budget unavailable for {}; using base level",name);
 	const uint32_t levels=std::max(1u,static_cast<uint32_t>(mipChain.levels.size()));
 	const SDL_GPUTextureCreateInfo info = {
 	    .type = textureType,
@@ -1831,16 +1842,23 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 		SPDLOG_LOGGER_ERROR(spdlog::get("graphics"), "Failed to create texture {}: {}", name, SDL_GetError());
 		return nullptr;
 	}
-	const SDL_GPUSamplerCreateInfo samplerInfo = {
+	SDL_GPUSamplerCreateInfo samplerInfo = {
 	    .min_filter = toSdl(filter),
 	    .mag_filter = toSdl(filter),
 	    .mipmap_mode = levels>1?SDL_GPU_SAMPLERMIPMAPMODE_LINEAR:SDL_GPU_SAMPLERMIPMAPMODE_NEAREST,
 	    .address_mode_u = toSdl(wrapping),
 	    .address_mode_v = toSdl(wrapping),
 	    .address_mode_w = toSdl(wrapping),
+	    .max_anisotropy = filter==Filter::TerrainMipmap&&levels>1?4.0f:1.0f,
 	    .max_lod = static_cast<float>(levels-1),
+	    .enable_anisotropy = filter==Filter::TerrainMipmap&&levels>1,
 	};
 	GpuSampler sampler {SDL_CreateGPUSampler(_gpuDevice.get(), &samplerInfo), {_gpuDevice.get()}};
+	if(!sampler&&samplerInfo.enable_anisotropy)
+	{
+		samplerInfo.enable_anisotropy=false;samplerInfo.max_anisotropy=1.0f;
+		sampler.reset(SDL_CreateGPUSampler(_gpuDevice.get(),&samplerInfo));
+	}
 	if (!sampler)
 	{
 		SPDLOG_LOGGER_ERROR(spdlog::get("graphics"), "Failed to create sampler for {}: {}", name, SDL_GetError());
@@ -1875,18 +1893,19 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 	                               .w = resolution.x,
 	                               .h = resolution.y,
 	                               .d = 1};
+	const size_t layerStride=levels>1?mipChain.pixels.size()/layers:bytesPerLayer;
 	for (uint16_t i = 0; i < layers; ++i)
 	{
-		location.offset = i * bytesPerLayer;
-		region.layer = i;
-		SDL_UploadToGPUTexture(copyPass, &location, &region, false);
-	}
-	for(uint32_t level=1;level<levels;++level)
-	{
-		const auto& mip=mipChain.levels[level];
-		location.offset=static_cast<uint32_t>(mip.offset);
-		region.layer=0;region.mip_level=level;region.w=mip.w;region.h=mip.h;
-		SDL_UploadToGPUTexture(copyPass,&location,&region,false);
+		region.layer=i;
+		for(uint32_t level=0;level<levels;++level)
+		{
+			const auto offset=levels>1?mipChain.levels[level].offset:0;
+			location.offset=static_cast<uint32_t>(size_t(i)*layerStride+offset);
+			region.mip_level=level;
+			region.w=levels>1?mipChain.levels[level].w:resolution.x;
+			region.h=levels>1?mipChain.levels[level].h:resolution.y;
+			SDL_UploadToGPUTexture(copyPass,&location,&region,false);
+		}
 	}
 	SDL_EndGPUCopyPass(copyPass);
 	if (!SubmitUpload(commandBuffer))

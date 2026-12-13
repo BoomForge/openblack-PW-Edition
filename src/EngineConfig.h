@@ -74,6 +74,11 @@ struct EngineConfig
 	float pwPBRSpecular {0.65f};
 	float pwTerrainLight {0.55f};
 	float pwTerrainNormalSmooth {1.0f};
+	float pwTerrainTextureScale {1.0f};
+	float pwTerrainBumpScale {1.0f};
+	float pwTerrainDetailScale {10.0f};
+	float pwTerrainBumpAmount {1.0f};
+	float pwTerrainDetailAmount {1.0f};
 	float pwSaturation {0.08f};
 	float pwTemperature {0.0f};
 	float pwVignette {0.06f};

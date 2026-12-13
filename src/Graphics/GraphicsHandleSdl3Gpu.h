@@ -107,6 +107,7 @@ inline SDL_GPUFilter toSdl(Filter filter)
 	case Filter::Linear:
 	case Filter::LinearMipmap:
 	case Filter::LinearDataMipmap:
+	case Filter::TerrainMipmap:
 		return SDL_GPU_FILTER_LINEAR;
 	default:
 		assert(false);

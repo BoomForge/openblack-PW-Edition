@@ -14,6 +14,7 @@ struct VOut
 {
     float4 position : SV_Position;
     float2 uv;
+    float2 materialUv;
     float2 footprintUv;
     float3 weight;
     nointerpolation uint3 firstMaterialID;
@@ -44,6 +45,7 @@ struct Terrain
     float4 skyAndBump;
     float4 eyeAndPBR;
     float4 surface;
+    float4 tiling; // albedo repeats, bump repeats, detail repeats, spare
 }
 
 [[vk::binding(0, 0)]] Sampler2D terrainHeight;
@@ -68,6 +70,8 @@ VOut vertexMain(Vertex input)
     VOut output;
     output.position = mul(camera.viewProjection, worldPosition);
     output.uv = input.position.zx / block.positionAndSize.wz;
+    // Global coordinates keep fractional repeat counts aligned across blocks.
+    output.materialUv = worldPosition.zx / block.positionAndSize.wz;
     output.footprintUv = (worldPosition.xz - block.islandExtent.xy) /
                          (block.islandExtent.zw - block.islandExtent.xy);
     output.footprintUv.y = 1.0 - output.footprintUv.y;
@@ -135,11 +139,12 @@ float4 fragmentMain(VOut input) : SV_Target
     if (input.waterAlpha == 0.0)
         discard;
 
+    float2 tiledUv=input.materialUv*terrain.tiling.x;
     float3 color = float3(0.0);
     for (int i = 0; i < 3; ++i)
     {
-        float3 first = materials.Sample(float3(input.uv, input.firstMaterialID[i])).rgb;
-        float3 second = materials.Sample(float3(input.uv, input.secondMaterialID[i])).rgb;
+        float3 first = materials.Sample(float3(tiledUv, input.firstMaterialID[i])).rgb;
+        float3 second = materials.Sample(float3(tiledUv, input.secondMaterialID[i])).rgb;
         color += lerp(first, second, input.materialBlend[i]) * input.weight[i];
     }
     float3 face=cross(ddx(input.worldPosition),ddy(input.worldPosition));
@@ -172,11 +177,11 @@ float4 fragmentMain(VOut input) : SV_Target
         float3 lit=pbrLight(color,n,v,light,0.86,0.0,saturate(terrain.skyAndBump.x/2.0),terrain.surface.x);
         color=lerp(color,lit,saturate(terrain.eyeAndPBR.w)*smoothstep(0.0,1.0,input.waterAlpha));
     }
-    color *= lerp(1.0, bumpTexture.Sample(input.uv).r * 2.0, terrain.skyAndBump.y);
+    color *= lerp(1.0, bumpTexture.Sample(input.materialUv*terrain.tiling.y).r * 2.0, terrain.skyAndBump.y);
     if (input.distance < 200.0)
     {
         float strength = (1.0 - input.distance / 200.0) * terrain.skyAndBump.z;
-        color *= 1.0 - smallBumpTexture.Sample(input.uv * 10.0).r * strength;
+        color *= 1.0 - smallBumpTexture.Sample(input.materialUv*terrain.tiling.z).r * strength;
     }
     float4 footprint = footprintTexture.Sample(input.footprintUv);
     color = lerp(color, footprint.rgb, footprint.a);

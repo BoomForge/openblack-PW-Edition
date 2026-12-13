@@ -40,4 +40,30 @@ inline MipChain BuildRGBA8MipChain(std::span<const uint8_t> base,unsigned w,unsi
     }
     return m;
 }
+// Per-layer contiguous chains. Levels store offsets within one layer;
+// no filtering across array layers. Bound full mip storage explicitly.
+inline MipChain BuildRGBA8ArrayMipChain(std::span<const uint8_t> base,unsigned w,unsigned h,unsigned layers)
+{
+    MipChain result;
+    if(!w||!h||!layers) return result;
+    const size_t baseBytes=size_t(w)*h*4;
+    constexpr size_t budget=256u*1024u*1024u;
+    if(baseBytes>budget/layers||base.size()!=baseBytes*layers) return result;
+    size_t chainBytes=0;
+    for(unsigned x=w,y=h;;x=std::max(1u,x/2),y=std::max(1u,y/2))
+    {
+        result.levels.push_back({x,y,chainBytes});
+        chainBytes+=size_t(x)*y*4;
+        if(x==1&&y==1) break;
+    }
+    if(chainBytes>budget/layers) return {};
+    result.pixels.reserve(chainBytes*layers);
+    for(unsigned layer=0;layer<layers;++layer)
+    {
+        auto chain=BuildRGBA8MipChain(base.subspan(size_t(layer)*baseBytes,baseBytes),w,h,false);
+        if(chain.pixels.size()!=chainBytes) return {};
+        result.pixels.insert(result.pixels.end(),chain.pixels.begin(),chain.pixels.end());
+    }
+    return result;
+}
 }

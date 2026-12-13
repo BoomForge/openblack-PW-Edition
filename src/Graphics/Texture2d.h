@@ -144,6 +144,7 @@ enum class Filter : uint8_t
 	Linear,
 	LinearMipmap,
 	LinearDataMipmap,
+	TerrainMipmap,
 };
 
 enum class Wrapping : uint8_t

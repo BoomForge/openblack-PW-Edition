@@ -60,3 +60,6 @@ Terrain normal smoothing blends shared heightmap vertex normals with geometric n
 
 ### Visual presets and Custom
 Graphics > Visual preset is a dropdown: Classic, Performance, Balanced, Atmospheric, High, Ultra, Vibrant, Cinematic, Custom. Edits are live; Save as Custom writes one persistent custom slot to visual-custom.cfg next to texture-overrides, restored automatically on launch; Load Custom restores the saved slot after experiments. Only visual controls are stored. High uses 2048 filtered shadows and Ultra 4096, with experimental terrain casting off. Ultra costs more GPU memory. Terrain normal smoothing changes lighting, not terrain mesh or collisions.
+
+### Terrain surface controls
+Terrain menu: Texture repeats per block (1 = original scale; 4 = four repeats per block along each axis), bump repeats, fine detail repeats and strengths, normal smoothing, terrain lighting and softness. Changes are global across terrain layers, world-aligned and live; save as Custom to persist. Quality presets preserve art tiling. PNG array textures now repeat and use per-layer trilinear mipmaps with attempted 4x anisotropy; base allocation capped at 192 MiB, full mip chain at 256 MiB, with base-level fallback. PNG resampling uses box downsampling and bilinear upsampling. Original terrain shape, collision, footprints and material blend weights are unchanged.

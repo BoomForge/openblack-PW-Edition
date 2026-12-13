@@ -420,6 +420,39 @@ bool Gui::ShowMenu() noexcept
 			ImGui::EndMenu();
 		}
 
+		if (ImGui::BeginMenu("Terrain"))
+		{
+			auto& terrain=Locator::config::value();
+			static std::string terrainStatus;
+			bool changed=false;
+			ImGui::TextUnformatted("Landscape surface controls (live)");
+			changed |= ImGui::SliderFloat("Texture repeats per block", &terrain.pwTerrainTextureScale,0.25f,16.0f,"%.2fx",ImGuiSliderFlags_Logarithmic);
+			ImGui::TextWrapped("Higher = smaller texture tiles and more detail per world unit. 1x = original scale.");
+			changed |= ImGui::SliderFloat("Bump repeats", &terrain.pwTerrainBumpScale,0.25f,16.0f,"%.2fx",ImGuiSliderFlags_Logarithmic);
+			changed |= ImGui::SliderFloat("Fine detail repeats", &terrain.pwTerrainDetailScale,1.0f,64.0f,"%.1fx",ImGuiSliderFlags_Logarithmic);
+			changed |= ImGui::SliderFloat("Bump strength", &terrain.pwTerrainBumpAmount,0.0f,1.0f,"%.2f");
+			changed |= ImGui::SliderFloat("Fine detail strength", &terrain.pwTerrainDetailAmount,0.0f,1.0f,"%.2f");
+			changed |= ImGui::SliderFloat("Normal smoothing", &terrain.pwTerrainNormalSmooth,0.0f,1.0f,"%.2f");
+			changed |= ImGui::SliderFloat("Terrain lighting", &terrain.pwTerrainLight,0.0f,1.0f,"%.2f");
+			changed |= ImGui::SliderFloat("Terrain softness", &terrain.pwTerrainSoftness,0.0f,1.0f,"%.2f");
+			if(ImGui::Button("Reset terrain tiling"))
+			{
+				terrain.pwTerrainTextureScale=1.0f;terrain.pwTerrainBumpScale=1.0f;
+				terrain.pwTerrainDetailScale=10.0f;terrain.pwTerrainBumpAmount=1.0f;terrain.pwTerrainDetailAmount=1.0f;changed=true;
+			}
+			if(changed){terrain.pwVisualPreset=8;terrainStatus="Custom (unsaved)";}
+			if(ImGui::Button("Save as Custom"))
+			{
+				if(pw::SaveVisualSettings(terrain,pw::VisualSettingsPath(),terrainStatus))
+				{terrain.pwVisualPreset=8;terrainStatus="Custom saved";}
+			}
+			if(!terrainStatus.empty()) ImGui::TextWrapped("%s",terrainStatus.c_str());
+			if(Locator::terrainSystem::has_value()&&Locator::terrainSystem::value().PWLayerCount())
+				ImGui::Text("Active terrain array: %u px per layer",Locator::terrainSystem::value().GetAlbedoArray().resolution.x);
+			ImGui::TextWrapped("Global surface settings only; no terrain geometry or gameplay changes. Edit individual images under Assets > Asset Textures > Active terrain layers.");
+			ImGui::EndMenu();
+		}
+
 		if (ImGui::BeginMenu("Graphics"))
 		{
 			auto& graphics = Locator::config::value();
@@ -437,6 +470,7 @@ bool Gui::ShowMenu() noexcept
 				graphics.pwTerrainCastsShadows=false; graphics.pwShadowDebug=false;
 				graphics.pwPBR=aa&&ao>0; graphics.pwPBRStrength=wide?0.8f:0.65f; graphics.pwPBRSpecular=0.65f;
 				graphics.pwTerrainNormalSmooth=aa?1.0f:0.0f; graphics.pwSaturation=aa?0.08f:0.0f;
+				// Terrain art scale is independent of quality presets; keep current tiling.
 				graphics.pwTemperature=0.0f; graphics.pwVignette=aa?0.06f:0.0f;
 				graphics.pwDistanceDOF=ao>0?(wide?0.35f:0.25f):0.0f; graphics.pwDOFStart=220.0f; graphics.pwDOFRange=650.0f;
 			};
