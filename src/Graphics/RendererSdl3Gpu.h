@@ -96,12 +96,13 @@ private:
 	                  uint32_t instanceCount = 1) const;
 	void DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, const L3DMesh& mesh,
 	                        const std::array<SDL_GPUGraphicsPipeline*, 6>& pipelines, uint32_t instanceCount,
-	                        uint8_t subMeshIndex, bool drawAll, bool reduced = false) const;
+	                        uint8_t subMeshIndex, bool drawAll, bool reduced = false, bool shadow = false) const;
 	[[nodiscard]] bool UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer) noexcept;
 	void DrawSky(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, SDL_GPUGraphicsPipeline* pipeline,
 	             const Camera& camera) const;
 	[[nodiscard]] bool DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* defaultTarget,
-	                            SDL_GPUTexture* defaultDepthStencil = nullptr, bool hdr = false) const noexcept;
+	                            SDL_GPUTexture* defaultDepthStencil = nullptr, bool hdr = false, bool shadow = false) const noexcept;
+	[[nodiscard]] bool PrepareShadowTarget(unsigned size, TextureFormat colorFormat) noexcept;
 
 	RendererSdl3Gpu(std::unique_ptr<SDL_GPUDevice, SdlGpuDeleter>&& device,
 	                const std::array<Pipelines, static_cast<size_t>(RenderPass::_count)>& pipelines) noexcept;
@@ -120,6 +121,8 @@ private:
 	bool _depthSampleable {};
 	SDL_GPUGraphicsPipeline* _postPipeline {};
 	std::unique_ptr<FrameBuffer> _postScene;
+	std::unique_ptr<FrameBuffer> _shadowColor;
+	SDL_GPUTexture* _shadowDepth {};
 	Pipelines _hdrPipelines {};
 	bool _hdrAvailable {};
 	glm::uvec2 _depthStencilResolution {};

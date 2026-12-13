@@ -71,6 +71,11 @@ struct EngineConfig
 	float pwSurfaceRelief {0.55f};
 	float pwTerrainLight {0.55f};
 	bool pwCoastalAOProtection {true};
+	float pwContrast {0.18f};
+	int pwShadowQuality {1}; // 0 off, 1 512, 2 1024, 3 2048
+	float pwShadowStrength {0.62f};
+	float pwShadowRange {220.0f};
+	float pwShadowSoftness {1.35f};
 
 	float cameraXFov {70.0f};
 	float cameraNearClip {1.0f};

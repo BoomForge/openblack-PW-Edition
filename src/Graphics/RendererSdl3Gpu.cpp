@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 
 #include <algorithm>
 #include <array>
@@ -53,6 +54,7 @@
 #include "VertexBuffer.h"
 #include "Resources/PWAutoLOD.h"
 #include "Resources/PWMipChain.h"
+#include "Resources/PWShadowPolicy.h"
 #include "EngineConfig.h"
 #include "generated/shaders/post.slang.spv.h"
 #include "generated/shaders/footprint.slang.spv.h"
@@ -563,6 +565,8 @@ RendererSdl3Gpu::RendererSdl3Gpu(std::unique_ptr<SDL_GPUDevice, SdlGpuDeleter>&&
 RendererSdl3Gpu::~RendererSdl3Gpu() noexcept
 {
 	_postScene.reset();
+	_shadowColor.reset();
+	if(_shadowDepth) SDL_ReleaseGPUTexture(_gpuDevice.get(),_shadowDepth);
 	_hdrPipelines.Release(_gpuDevice.get());
 	if(_postPipeline) SDL_ReleaseGPUGraphicsPipeline(_gpuDevice.get(),_postPipeline);
 	for (auto* fence : _pendingUploads)
@@ -623,6 +627,32 @@ bool RendererSdl3Gpu::ResizeDepthStencil(glm::uvec2 resolution) noexcept
 	_depthStencil = texture;
 	_depthSampleable=sampled;
 	_depthStencilResolution = resolution;
+	return true;
+}
+
+bool RendererSdl3Gpu::PrepareShadowTarget(unsigned size,TextureFormat colorFormat) noexcept
+{
+	if(_shadowColor&&_shadowDepth&&_shadowColor->resolution.x==size&&_shadowColor->colorFormat==colorFormat) return true;
+	_shadowColor.reset();
+	if(_shadowDepth) {SDL_ReleaseGPUTexture(_gpuDevice.get(),_shadowDepth);_shadowDepth=nullptr;}
+	if(!size) return false;
+	const auto depthFormat=GetSupportedDepthStencilFormat(_gpuDevice.get(),TextureFormat::Depth24Stencil8);
+	const auto usage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+	if(!SDL_GPUTextureSupportsFormat(_gpuDevice.get(),depthFormat,SDL_GPU_TEXTURETYPE_2D,usage)) return false;
+	const SDL_GPUTextureCreateInfo info{
+	    .type=SDL_GPU_TEXTURETYPE_2D,.format=depthFormat,.usage=usage,
+	    .width=size,.height=size,.layer_count_or_depth=1,.num_levels=1,.sample_count=SDL_GPU_SAMPLECOUNT_1
+	};
+	_shadowDepth=SDL_CreateGPUTexture(_gpuDevice.get(),&info);
+	if(!_shadowDepth) return false;
+	SDL_SetGPUTextureName(_gpuDevice.get(),_shadowDepth,"PW directional shadow depth");
+	// Reuse the existing opaque/alpha-tested scene pipelines for the first pass.
+	_shadowColor=CreateFrameBuffer("PW shadow scratch color",glm::u16vec2(size,size),colorFormat,std::nullopt);
+	if(!_shadowColor)
+	{
+		SDL_ReleaseGPUTexture(_gpuDevice.get(),_shadowDepth);_shadowDepth=nullptr;
+		return false;
+	}
 	return true;
 }
 
@@ -795,8 +825,15 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	const float haze=_depthSampleable?std::clamp(config.pwHaze,0.0f,1.0f):0.0f;
 	const float grade=std::clamp(config.pwColorGrade,0.0f,1.0f);
 	const float glow=std::clamp(config.pwGlow,0.0f,1.0f);
+	const float contrast=std::clamp(config.pwContrast,-1.0f,1.0f);
+	const float sky=Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f;
+	const unsigned shadowSize=pw::ShadowMapSize(config.pwShadowQuality);
+	float shadowStrength=std::clamp(config.pwShadowStrength,0.0f,1.0f)*pw::ShadowDayStrength(sky);
+	glm::mat4 lightViewProjection(1.0f);
+	float shadowBias=0.0f;
+	bool shadowReady=false;
 	bool hdr=config.pwHDR&&_hdrAvailable;
-	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f)&&resolution.x<=65535&&resolution.y<=65535;
+	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
 	const auto sdrFormat=fromSdl(SDL_GetGPUSwapchainTextureFormat(_gpuDevice.get(),reinterpret_cast<SDL_Window*>(window.GetHandle())));
 	const auto sceneFormat=hdr?TextureFormat::RGBA16F:sdrFormat;
 	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution||_postScene->colorFormat!=sceneFormat))
@@ -811,6 +848,40 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	if(post&&!_postScene) post=false;
 	hdr=hdr&&post;
 	if(!post) _postScene.reset();
+	if(post&&_depthSampleable&&shadowSize&&shadowStrength>0.001f&&mainDesc.drawIsland&&PrepareShadowTarget(shadowSize,sdrFormat))
+	{
+		const float radius=std::clamp(config.pwShadowRange,80.0f,480.0f);
+		const float distance=radius+400.0f, nearPlane=1.0f, farPlane=distance*2.0f;
+		const glm::vec3 sun=glm::normalize(glm::vec3(-0.55f,0.65f,-0.38f));
+		const auto forward=-sun;
+		const auto right=glm::normalize(glm::cross(glm::vec3(0,1,0),forward));
+		const auto up=glm::cross(forward,right);
+		auto center=drawDesc.camera->GetFocus(Camera::Interpolation::Current);
+		// Stabilize the light camera against tiny camera movements.
+		const float texel=2.0f*radius/float(shadowSize);
+		auto snap=[&](const glm::vec3& axis) {
+			const float v=glm::dot(center,axis);
+			center+=axis*(std::round(v/texel)*texel-v);
+		};
+		snap(right);snap(up);
+		Camera lightCamera;
+		lightCamera.SetOrigin(center+sun*distance).SetFocus(center).SetProjectionMatrix(
+		    glm::orthoLH_ZO(-radius,radius,-radius,radius,nearPlane,farPlane));
+		lightViewProjection=lightCamera.GetViewProjectionMatrix(Camera::Interpolation::Current);
+		shadowBias=pw::ShadowBias(radius,shadowSize,farPlane-nearPlane);
+		DrawSceneDesc shadowDesc=mainDesc;
+		shadowDesc.camera=&lightCamera;
+		shadowDesc.viewId=RenderPass::Main;
+		shadowDesc.frameBuffer=nullptr;
+		shadowDesc.drawSky=false;shadowDesc.drawWater=false;shadowDesc.drawSprites=false;
+		shadowDesc.drawBoundingBoxes=false;shadowDesc.drawFootpaths=false;shadowDesc.drawStreams=false;
+		shadowReady=DrawPass(shadowDesc,cmdBufferMain,toSdl(_shadowColor->colorAttachment),_shadowDepth,false,true);
+	}
+	if(!shadowReady) shadowStrength=0.0f;
+	if(!shadowSize) {
+		_shadowColor.reset();
+		if(_shadowDepth){SDL_ReleaseGPUTexture(_gpuDevice.get(),_shadowDepth);_shadowDepth=nullptr;}
+	}
 	{
 		auto section = profiler.BeginScoped(Profiler::Stage::MainPass);
 		if (!DrawPass(mainDesc,cmdBufferMain,post?toSdl(_postScene->colorAttachment):output,_depthStencil,hdr))
@@ -829,21 +900,25 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 			SDL_SubmitGPUCommandBuffer(cmdBufferMain);
 			return;
 		}
-		const SDL_GPUTextureSamplerBinding bindings[2]={
+		const SDL_GPUTextureSamplerBinding bindings[3]={
 		    {toSdl(_postScene->colorAttachment),toSdl(_postScene->colorSampler)},
-		    {_depthSampleable?_depthStencil:toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)}
+		    {_depthSampleable?_depthStencil:toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)},
+		    {shadowReady?_shadowDepth:toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)}
 		};
-		SDL_BindGPUFragmentSamplers(pass,0,bindings,2);
+		SDL_BindGPUFragmentSamplers(pass,0,bindings,3);
 		const auto& proj=drawDesc.camera->GetProjectionMatrix();
 		const auto inverseView=glm::inverse(drawDesc.camera->GetViewMatrix(Camera::Interpolation::Current));
-		const std::array<glm::vec4,7> settings{{
+		const std::array<glm::vec4,16> settings{{
 		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
 		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
 		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
 		    {Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f,config.pwWideAO?1.0f:0.0f,hdr?1.0f:0.0f,std::clamp(config.pwExposure,-2.0f,2.0f)},
 		    {inverseView[0].y,inverseView[1].y,inverseView[2].y,inverseView[3].y},
 		    {proj[0][0],proj[1][1],config.pwCoastalAOProtection?1.0f:0.0f,mainDesc.drawWater?1.0f:0.0f},
-		    {0.0f,0.0f,0.0f,0.0f}
+		    {shadowStrength,shadowReady?1.0f/float(shadowSize):0.0f,shadowBias,std::clamp(config.pwShadowSoftness,0.5f,3.0f)},
+		    {contrast,config.pwShadowQuality>=2?1.0f:0.0f,0.0f,0.0f},
+		    inverseView[0],inverseView[1],inverseView[2],inverseView[3],
+		    lightViewProjection[0],lightViewProjection[1],lightViewProjection[2],lightViewProjection[3]
 		}};
 		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
 		DrawGeometry(pass,_postPipeline,*_spriteQuad);
@@ -917,7 +992,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 }
 
 bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* defaultTarget,
-                               SDL_GPUTexture* defaultDepthStencil, bool hdr) const noexcept
+                               SDL_GPUTexture* defaultDepthStencil, bool hdr, bool shadow) const noexcept
 {
 	auto& profiler = Locator::profiler::value();
 	const auto& camera = *desc.camera;
@@ -1016,8 +1091,8 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 			const std::array<glm::mat4, 2> cameraData {view, viewProj};
 			const float softness=std::clamp(Locator::config::value().pwTerrainSoftness,0.0f,1.0f);
-			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), desc.bumpMapStrength*(1.0f-0.40f*softness),
-			                            desc.smallBumpMapStrength*(1.0f-0.75f*softness), Locator::config::value().pwTerrainLight};
+			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness),
+			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness), shadow?0.0f:Locator::config::value().pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
 			SDL_PushGPUFragmentUniformData(commandBuffer, 0, &skyAndBump, sizeof(skyAndBump));
 			struct BlockData
@@ -1064,7 +1139,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			auto batchOffsets=offsets;batchOffsets.x+=first;if(vegetation)batchOffsets.y+=first;
 			const MeshCamera data {viewProj, glm::vec4(extent.minimum, extent.maximum), batchOffsets};
 			SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));
-			DrawMeshPrimitives(commandBuffer,renderPass,*mesh,meshPipelines,count,std::numeric_limits<uint8_t>::max(),false,reduced);
+			DrawMeshPrimitives(commandBuffer,renderPass,*mesh,meshPipelines,count,std::numeric_limits<uint8_t>::max(),false,reduced,shadow);
 		};
 		const graphics::L3DSubMesh* lodPart=nullptr;
 		if(mesh->IsPWCompleteModel()) for(const auto& part:mesh->GetSubMeshes()) if(part->HasReducedLOD()) {lodPart=part.get();break;}
@@ -1374,7 +1449,7 @@ void RendererSdl3Gpu::SetProfile([[maybe_unused]] bool value) noexcept
 
 void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass,
                                          const L3DMesh& mesh, const std::array<SDL_GPUGraphicsPipeline*, 6>& pipelines,
-                                         uint32_t instanceCount, uint8_t subMeshIndex, bool drawAll, bool reduced) const
+                                         uint32_t instanceCount, uint8_t subMeshIndex, bool drawAll, bool reduced, bool shadow) const
 {
 	const auto& textures = Locator::resources::value().GetTextures();
 	for (size_t index = 0; const auto& subMesh : mesh.GetSubMeshes())
@@ -1396,6 +1471,9 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 		SDL_BindGPUIndexBuffer(renderPass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
 		for (const auto& primitive : subMesh->PrimitivesForLOD(reduced))
 		{
+			const bool cutout=primitive.alphaTest||primitive.thresholdAlpha;
+			if(shadow&&(primitive.blend==L3DSubMesh::Primitive::BlendMode::Additive||
+			    (!cutout&&(!primitive.depthWrite||primitive.blend!=L3DSubMesh::Primitive::BlendMode::Disabled)))) continue;
 			const Texture2d* texture = _whiteTexture.get();
 			if (const auto skin = mesh.GetSkins().find(primitive.skinID); skin != mesh.GetSkins().end())
 			{
@@ -1407,10 +1485,13 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			}
 			const SDL_GPUTextureSamplerBinding diffuse {toSdl(texture->handle), toSdl(texture->samplerHandle)};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, &diffuse, 1);
+			const float threshold=primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f;
 			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType(),
-			                          primitive.thresholdAlpha ? primitive.alphaCutoutThreshold : 0.0f, Locator::config::value().pwSoftLighting, Locator::config::value().pwSurfaceRelief};
+			                          shadow&&cutout?std::max(0.25f,threshold):threshold,
+			                          shadow?0.0f:Locator::config::value().pwSoftLighting,
+			                          shadow?0.0f:Locator::config::value().pwSurfaceRelief};
 			SDL_PushGPUFragmentUniformData(commandBuffer, 0, &skyAlpha, sizeof(skyAlpha));
-			const auto pipelineIndex = static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);
+			const auto pipelineIndex = shadow?size_t(1):static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);
 			SDL_BindGPUGraphicsPipeline(renderPass, pipelines.at(pipelineIndex));
 			SDL_DrawGPUIndexedPrimitives(renderPass, primitive.indicesCount, instanceCount, primitive.indicesOffset, 0, 0);
 		}

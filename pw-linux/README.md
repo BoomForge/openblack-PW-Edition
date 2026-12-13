@@ -44,3 +44,6 @@ Balanced now adds mild distance haze, natural colour grading, highlight glow and
 
 ### HDR and material depth preview
 Graphics menu adds optional float HDR scene target with SDR tone mapping/exposure, automatic albedo-derived bump response, terrain directional lighting, and shoreline AO protection. HDR uses the legacy material colour space, not a full linear-light PBR pipeline or HDR monitor output. Low/Classic avoid the float target, and unsupported devices fall back to SDR. Shore protection fades AO near water level; original water/terrain alpha boundaries may still need a separate fix. No authored normal/roughness maps yet.
+
+### Directional shadow preview
+Graphics > Sun shadows selects Off / 512 / 1024 / 2048 map. Adjust shadow strength, range (local coverage radius), softness and contrast independently. A single directional map follows the camera focus; shadows fade at its edges, at night and near water. Classic/Low disable the shadow pass. This first implementation reuses the scene pipelines; it is not cascaded or depth-only and does not shadow reflections. Benchmark and tune before enabling on weak hardware. Contrast is a bounded luminance curve; zero is neutral.

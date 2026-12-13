@@ -8,10 +8,14 @@ struct PostSettings {
     float4 environment; // sky type, wide AO, HDR, exposure EV
     float4 worldY; // inverse view row 1
     float4 coast; // projection X/Y, coastal protection enabled, water visible
-    float4 reserved;
+    float4 shadowInfo; // strength, inverse shadow size, reversed depth bias, softness
+    float4 look; // contrast, high-quality PCF, spare, spare
+    float4 viewCol0,viewCol1,viewCol2,viewCol3;
+    float4 lightCol0,lightCol1,lightCol2,lightCol3;
 }
 [[vk::binding(0, 2)]] Sampler2D sceneColor;
 [[vk::binding(1, 2)]] Sampler2D sceneDepth;
+[[vk::binding(2, 2)]] Sampler2D shadowDepth;
 [[vk::binding(0, 3)]] ConstantBuffer<PostSettings> settings;
 
 [shader("vertex")]
@@ -49,6 +53,39 @@ float coastalWeight(float2 uv,float z)
     float y=dot(settings.worldY.xyz,p)+settings.worldY.w;
     // Ocean is at y=0. Suppress the mixed transparent shoreline and submerged surfaces.
     return smoothstep(0.7,5.0,y);
+}
+float shadowCompare(float2 uv,float z)
+{
+    // Reversed Z: a larger stored value is a nearer caster.
+    float caster=shadowDepth.SampleLevel(uv,0).r;
+    return caster>z+settings.shadowInfo.z?1.0:0.0;
+}
+float directionalShadow(float2 uv,float z)
+{
+    float2 ndc=float2(uv.x*2.0-1.0,1.0-uv.y*2.0);
+    float3 p=float3(ndc.x*z/settings.coast.x,ndc.y*z/settings.coast.y,z);
+    float4 world=settings.viewCol0*p.x+settings.viewCol1*p.y+settings.viewCol2*p.z+settings.viewCol3;
+    float4 clip=settings.lightCol0*world.x+settings.lightCol1*world.y+settings.lightCol2*world.z+settings.lightCol3*world.w;
+    float3 light=clip.xyz/max(clip.w,0.00001);
+    float2 at=float2(light.x*0.5+0.5,0.5-light.y*0.5);
+    float edge=min(min(at.x,at.y),min(1.0-at.x,1.0-at.y));
+    if(edge<=0.0||light.z<=0.0||light.z>=1.0) return 0.0;
+    float radius=settings.shadowInfo.y*settings.shadowInfo.w;
+    float sum=shadowCompare(at,light.z);
+    sum+=shadowCompare(at+float2(radius,0),light.z);
+    sum+=shadowCompare(at-float2(radius,0),light.z);
+    sum+=shadowCompare(at+float2(0,radius),light.z);
+    sum+=shadowCompare(at-float2(0,radius),light.z);
+    float count=5.0;
+    if(settings.look.y>0.5)
+    {
+        sum+=shadowCompare(at+float2(radius,radius),light.z);
+        sum+=shadowCompare(at+float2(-radius,radius),light.z);
+        sum+=shadowCompare(at+float2(radius,-radius),light.z);
+        sum+=shadowCompare(at-float2(radius,radius),light.z);
+        count=9.0;
+    }
+    return (sum/count)*smoothstep(max(radius*2.0,0.005),0.13,edge);
 }
 float depthAt(float2 uv)
 {
@@ -143,7 +180,7 @@ float4 fragmentMain(VOut input) : SV_Target
             result=lerp(center,(lb<low||lb>high)?a:b,0.85);
         }
     }
-    if(settings.viewport.w>0.001||settings.atmosphere.x>0.001)
+    if(settings.viewport.w>0.001||settings.atmosphere.x>0.001||settings.shadowInfo.x>0.001)
     {
         float raw=sceneDepth.SampleLevel(uv,0).r;
         if(raw>0.000001)
@@ -152,6 +189,8 @@ float4 fragmentMain(VOut input) : SV_Target
             // Skip the far sky dome, and fade AO out with distance.
             if(z<5000.0)
             {
+                if(settings.shadowInfo.x>0.001)
+                    result*=1.0-settings.shadowInfo.x*directionalShadow(uv,z)*coastalWeight(uv,z);
                 if(settings.viewport.w>0.001)
                     result*=1.0-settings.viewport.w*contactAO(uv,z)*coastalWeight(uv,z)*0.82*(1.0-smoothstep(300.0,1100.0,z));
                 if(settings.atmosphere.x>0.001)
@@ -172,5 +211,10 @@ float4 fragmentMain(VOut input) : SV_Target
         result+=glow*(1.0-result)*settings.atmosphere.w;
     }
     if(settings.atmosphere.z>0.001) result=grade(result,settings.atmosphere.z);
+    // Luminance-based contrast preserves the underlying colour relationships.
+    float l=luminance(result);
+    float amount=clamp(settings.look.x,-1.0,1.0);
+    float target=amount>=0.0?lerp(l,smoothstep(0.0,1.0,l),amount):lerp(l,0.5+(l-0.5)*0.6,-amount);
+    result+=target-l;
     return float4(saturate(result),1.0);
 }

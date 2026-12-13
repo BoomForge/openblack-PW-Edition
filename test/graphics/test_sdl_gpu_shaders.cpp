@@ -20,7 +20,7 @@
 #include "generated/shaders/vegetation.slang.spv.h"
 
 static_assert(k_PostVertexBufferDescriptionByVertex.pitch == 8);
-static_assert(k_PostFragmentShaderCreateInfo.num_samplers == 2);
+static_assert(k_PostFragmentShaderCreateInfo.num_samplers == 3);
 static_assert(k_PostFragmentShaderCreateInfo.num_uniform_buffers == 1);
 static_assert(k_SkyVertexBufferDescriptionByVertex.pitch == 36);
 static_assert(k_SkyVertexAttributes[3].offset == 32);

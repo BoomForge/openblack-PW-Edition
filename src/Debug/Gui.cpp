@@ -428,6 +428,11 @@ bool Gui::ShowMenu() noexcept
 				graphics.pwGlow=glow; graphics.pwTerrainSoftness=terrain; graphics.pwWideAO=wide;
 				graphics.pwHDR=aa&&ao>0; graphics.pwExposure=0; graphics.pwSurfaceRelief=aa?(wide?0.85f:0.55f):0;
 				graphics.pwTerrainLight=aa?(wide?0.85f:0.55f):0; graphics.pwCoastalAOProtection=true;
+				graphics.pwContrast=aa?(wide?0.30f:0.18f):0;
+				graphics.pwShadowQuality=ao>0?(wide?2:1):0;
+				graphics.pwShadowStrength=wide?0.72f:0.62f;
+				graphics.pwShadowRange=wide?280.0f:220.0f;
+				graphics.pwShadowSoftness=1.35f;
 			};
 			if (ImGui::MenuItem("Classic (no post effects)")) preset(false,0,0,0,0,0,0,false);
 			if (ImGui::MenuItem("Low (soft lighting + AA)")) preset(true,0,0.65f,0,0.25f,0,0.35f,false);
@@ -446,6 +451,14 @@ bool Gui::ShowMenu() noexcept
 			ImGui::Separator();
 			ImGui::Checkbox("HDR scene + tone mapping", &graphics.pwHDR);
 			ImGui::SliderFloat("HDR exposure (EV)", &graphics.pwExposure, -2.0f, 2.0f, "%.2f");
+			ImGui::SliderFloat("Contrast", &graphics.pwContrast, -1.0f, 1.0f, "%.2f");
+			ImGui::Separator();
+			const char* shadowOptions[]={"Off","Low (512)","Medium (1024)","High (2048)"};
+			ImGui::Combo("Sun shadows", &graphics.pwShadowQuality, shadowOptions, 4);
+			ImGui::SliderFloat("Shadow strength", &graphics.pwShadowStrength, 0.0f, 1.0f, "%.2f");
+			ImGui::SliderFloat("Shadow range", &graphics.pwShadowRange, 80.0f, 480.0f, "%.0f");
+			ImGui::SliderFloat("Shadow softness", &graphics.pwShadowSoftness, 0.5f, 3.0f, "%.2f");
+			ImGui::TextWrapped("Directional world shadows use a local shadow map. Low and Classic presets disable it.");
 			ImGui::SliderFloat("Automatic surface relief", &graphics.pwSurfaceRelief, 0.0f, 1.0f, "%.2f");
 			ImGui::SliderFloat("Terrain directional lighting", &graphics.pwTerrainLight, 0.0f, 1.0f, "%.2f");
 			ImGui::Checkbox("Protect shoreline from AO", &graphics.pwCoastalAOProtection);
