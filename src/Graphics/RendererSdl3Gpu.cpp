@@ -1090,11 +1090,14 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			const auto& albedo = island.GetAlbedoArray();
 			const auto& bump = island.GetBump();
 			const auto& footprint = island.GetFootprintFramebuffer();
-			const std::array<SDL_GPUTextureSamplerBinding, 4> bindings {{
+			const auto& terrainHeight=island.GetHeightMap();
+			const std::array<SDL_GPUTextureSamplerBinding, 5> bindings {{
 			    {toSdl(albedo.handle), toSdl(albedo.samplerHandle)},
 			    {toSdl(bump.handle), toSdl(bump.samplerHandle)},
 			    {toSdl(smallBump->Active().handle), toSdl(smallBump->Active().samplerHandle)},
 			    {toSdl(footprint.colorAttachment), toSdl(footprint.colorSampler)},
+			    // Heightmap sampler is clamp-to-edge, linear, base level (legacy unique mapping).
+			    {toSdl(albedo.handle), toSdl(terrainHeight.samplerHandle)},
 			}};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 			const std::array<glm::mat4, 2> cameraData {view, viewProj};
@@ -1103,10 +1106,11 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness)*Locator::config::value().pwTerrainDetailAmount, shadow?0.0f:Locator::config::value().pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
 			const auto& materialConfig=Locator::config::value();
-			const std::array<glm::vec4,4> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0},
+			std::array<glm::vec4,68> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0},
 			    {std::clamp(materialConfig.pwTerrainTextureScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainBumpScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainDetailScale,1.0f,64.0f),0.0f}}};
+			for(unsigned slot=0;slot<256;++slot)
+				terrainSettings[4+slot/4][slot%4]=island.PWLayerTiling(slot);
 			SDL_PushGPUFragmentUniformData(commandBuffer,0,terrainSettings.data(),sizeof(terrainSettings));
-			const auto& terrainHeight=island.GetHeightMap();
 			const SDL_GPUTextureSamplerBinding terrainHeightBinding{toSdl(terrainHeight.handle),toSdl(terrainHeight.samplerHandle)};
 			SDL_BindGPUVertexSamplers(renderPass,0,&terrainHeightBinding,1);
 			struct BlockData

@@ -20,6 +20,7 @@
 #include "Extent.h"
 
 #include "Resources/PWTextureOverrides.h"
+#include "Resources/PWTerrainTiling.h"
 namespace openblack
 {
 enum class PWLayerAction { Import, Reload, Restore };
@@ -64,6 +65,12 @@ public:
 		throw std::runtime_error("Terrain texture editing is unavailable");
 	}
 	[[nodiscard]] virtual bool PWLayerReplaced(unsigned) const { return false; }
+	[[nodiscard]] virtual float PWLayerTiling(unsigned) const { return pw::kTerrainInherit; }
+	virtual bool PWSetLayerTiling(unsigned, float, std::string& error)
+	{
+		error = "Terrain layer mapping is unavailable";
+		return false;
+	}
 	virtual bool PWChangeLayer(unsigned, const std::filesystem::path&, PWLayerAction, std::string& error)
 	{
 		error = "Terrain texture editing is unavailable";

@@ -25,6 +25,8 @@
 #include <imgui_user.h>
 
 #include "3D/SkyInterface.h"
+#include "3D/LandIslandInterface.h"
+#include "Graphics/Texture2d.h"
 #include "Audio.h"
 #include "Camera/Camera.h"
 #include "Console.h"

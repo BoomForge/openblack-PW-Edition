@@ -45,7 +45,8 @@ struct Terrain
     float4 skyAndBump;
     float4 eyeAndPBR;
     float4 surface;
-    float4 tiling; // albedo repeats, bump repeats, detail repeats, spare
+    float4 tiling; // global repeats, bump repeats, detail repeats, spare
+    float4 layerTiling[64]; // 256 byte-indexed material slots, packed as float4
 }
 
 [[vk::binding(0, 0)]] Sampler2D terrainHeight;
@@ -56,6 +57,7 @@ struct Terrain
 [[vk::binding(1, 2)]] Sampler2D bumpTexture;
 [[vk::binding(2, 2)]] Sampler2D smallBumpTexture;
 [[vk::binding(3, 2)]] Sampler2D footprintTexture;
+[[vk::binding(4, 2)]] Sampler2DArray originalMappingMaterials;
 
 uint3 unpackBytes(uint packed)
 {
@@ -133,18 +135,29 @@ float3 pbrLight(float3 albedo,float3 n,float3 v,float3 l,float rough,float metal
     return pow(max(lit,0.0),1.0/2.2);
 }
 
+float3 sampleTerrainLayer(VOut input,uint id)
+{
+    float mode=terrain.layerTiling[id>>2][id&3];
+    // Clamp-sampled original block mapping for unique/nonseamless art.
+    if(mode<0.0)
+    {
+        float2 uv=mode<-1.5?float2(1.0-input.footprintUv.y,input.footprintUv.x):input.uv;
+        return originalMappingMaterials.Sample(float3(uv,id)).rgb;
+    }
+    float repeats=mode>0.0?mode:terrain.tiling.x;
+    return materials.Sample(float3(input.materialUv*repeats,id)).rgb;
+}
 [shader("fragment")]
 float4 fragmentMain(VOut input) : SV_Target
 {
     if (input.waterAlpha == 0.0)
         discard;
 
-    float2 tiledUv=input.materialUv*terrain.tiling.x;
     float3 color = float3(0.0);
     for (int i = 0; i < 3; ++i)
     {
-        float3 first = materials.Sample(float3(tiledUv, input.firstMaterialID[i])).rgb;
-        float3 second = materials.Sample(float3(tiledUv, input.secondMaterialID[i])).rgb;
+        float3 first = sampleTerrainLayer(input,input.firstMaterialID[i]);
+        float3 second = sampleTerrainLayer(input,input.secondMaterialID[i]);
         color += lerp(first, second, input.materialBlend[i]) * input.weight[i];
     }
     float3 face=cross(ddx(input.worldPosition),ddy(input.worldPosition));

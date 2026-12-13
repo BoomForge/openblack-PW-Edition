@@ -139,6 +139,10 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
     // Keep original disk-derived pixels for reversible live terrain edits.
     _pwOriginalLayers=std::move(rgba5TextureData);
     _pwLandscape=path.stem().string();
+    _pwTiling={};
+    std::string tilingError;
+    if(!pw::LoadTerrainTiling(PWTilingPath(),_pwTiling,tilingError))
+        SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW terrain tiling ignored: {}",tilingError);
     _pwAppliedLayers.assign(materialCount,false);
     try
     {
@@ -293,6 +297,24 @@ std::filesystem::path LandIsland::PWLayerPath(unsigned layer) const
 {
     const auto root=pw::Root();
     return root.empty()?std::filesystem::path{}:root/"terrain"/_pwLandscape/(pw::HexId(layer)+".png");
+}
+std::filesystem::path LandIsland::PWTilingPath() const
+{
+    const auto root=pw::Root();
+    return root.empty()?std::filesystem::path{}:root/"terrain"/_pwLandscape/"layer-tiling.cfg";
+}
+float LandIsland::PWLayerTiling(unsigned layer) const
+{
+    return layer<_pwTiling.size()&&layer<PWLayerCount()?_pwTiling[layer]:pw::kTerrainInherit;
+}
+bool LandIsland::PWSetLayerTiling(unsigned layer,float value,std::string& error)
+{
+    if(layer>=_pwTiling.size()||layer>=PWLayerCount()||!pw::ValidTerrainTiling(value))
+    {error="Invalid terrain layer mapping";return false;}
+    if(_pwTiling[layer]==value){error.clear();return true;}
+    auto candidate=_pwTiling;candidate[layer]=value;
+    if(!pw::SaveTerrainTiling(PWTilingPath(),candidate,error)) return false;
+    _pwTiling=candidate;return true;
 }
 bool LandIsland::PWLayerReplaced(unsigned layer) const
 {

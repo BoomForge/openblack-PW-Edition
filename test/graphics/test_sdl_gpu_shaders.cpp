@@ -21,6 +21,8 @@
 #include "generated/shaders/vegetation.slang.spv.h"
 
 static_assert(k_TerrainVertexShaderCreateInfo.num_samplers == 1);
+static_assert(k_TerrainFragmentShaderCreateInfo.num_samplers == 5);
+static_assert(k_TerrainFragmentShaderCreateInfo.num_uniform_buffers == 1);
 static_assert(k_PostVertexBufferDescriptionByVertex.pitch == 8);
 static_assert(k_PostFragmentShaderCreateInfo.num_samplers == 3);
 static_assert(k_PostFragmentShaderCreateInfo.num_uniform_buffers == 1);
@@ -118,7 +120,8 @@ int main()
 	const bool lines = CheckPipeline(device, "lines", k_LineVertexShaderCreateInfo, k_LineFragmentShaderCreateInfo,
 	                                 k_LineVertexInputStateByVertex, SDL_GPU_PRIMITIVETYPE_LINELIST);
 	const bool post=CheckPipeline(device,"post",k_PostVertexShaderCreateInfo,k_PostFragmentShaderCreateInfo,k_PostVertexInputStateByVertex);
+	const bool terrain=CheckPipeline(device,"terrain",k_TerrainVertexShaderCreateInfo,k_TerrainFragmentShaderCreateInfo,k_TerrainVertexInputStateByVertex);
 	SDL_DestroyGPUDevice(device);
 	SDL_Quit();
-	return sky && sprite && footprint && vegetation && lines && post ? EXIT_SUCCESS : EXIT_FAILURE;
+	return sky && sprite && footprint && vegetation && lines && post && terrain ? EXIT_SUCCESS : EXIT_FAILURE;
 }

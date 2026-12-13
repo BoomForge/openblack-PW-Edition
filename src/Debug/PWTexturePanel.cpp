@@ -7,6 +7,7 @@
 #include "Resources/PWTextureOverrides.h"
 #include "Resources/ResourcesInterface.h"
 #include "Locator.h"
+#include "EngineConfig.h"
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_stdlib.h>
@@ -121,6 +122,31 @@ void PWTexturePanel::DrawTerrain(unsigned layer)
     ImGui::PushID("pw_terrain_layer");
     ImGui::Text("%s - terrain layer %s",_landscape.c_str(),pw::HexId(layer).c_str());
     ImGui::Text("%s | Active array: %u px",island.PWLayerReplaced(layer)?"Replacement":"Original",island.GetAlbedoArray().resolution.x);
+    if(layer<pw::kTerrainLayerSlots)
+    {
+        const float value=island.PWLayerTiling(layer);
+        const float global=Locator::config::value().pwTerrainTextureScale;
+        int mode=value==pw::kTerrainInherit?0:value==pw::kTerrainOriginal?2:value==pw::kTerrainIsland?3:1;
+        const char* mapping[]={"Use global scale","Custom repeats","Original mapping (no extra tiling)","Single image across island"};
+        auto applyMapping=[&](float next){
+            std::string error;
+            if(island.PWSetLayerTiling(layer,next,error)) _status="Layer mapping saved";
+            else _status="Layer mapping not changed: "+error;
+        };
+        if(ImGui::Combo("Texture mapping",&mode,mapping,4))
+        {
+            applyMapping(mode==0?pw::kTerrainInherit:mode==2?pw::kTerrainOriginal:
+                         mode==3?pw::kTerrainIsland:pw::EffectiveTerrainRepeats(value,global));
+        }
+        if(mode==1)
+        {
+            float repeats=pw::EffectiveTerrainRepeats(value,global);
+            if(ImGui::SliderFloat("Layer repeats per block",&repeats,0.25f,16.0f,"%.2fx",ImGuiSliderFlags_Logarithmic))
+                applyMapping(repeats);
+        }
+        else if(mode==0) ImGui::Text("Effective scale: %.2fx",global);
+        ImGui::TextWrapped("Layer mapping saves with this island, independent of graphics presets. Original mapping keeps one image per original block; Single image covers the island extent. Neither uses the global repeat scale.");
+    }
     ImGui::InputText("PNG path",&_source);
     if(ImGui::Button("Browse PNG...")) Browse(id);
     ImGui::SameLine();
