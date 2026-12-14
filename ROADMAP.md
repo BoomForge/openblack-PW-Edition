@@ -49,7 +49,8 @@ Improve wave normals, Fresnel/reflection, shallow-water colour and smooth shorel
 ## R06 — Terrain materials and detail (Planned)
 Authored/generated terrain normal/roughness support, detail tiling and mip filtering with material blends, reduce stretched cliff textures via slope-aware/triplanar optional path, investigate render-only geometric smoothing/tessellation only after validating original collision/placement. Acceptance: smoother appearance without changing gameplay terrain heights or breaking LND import; configurable memory budget.
 
-## R07 — Atmosphere and sky (W04-P2C combined weather source preview; CI pending)
+## R07 — Atmosphere and sky (W04-P2D rain ceiling source preview; CI pending)
+P2C dedicated build/publish 49384956306 passed; owner reports much better rainfall with minimal performance impact. P2D doubles maximum falling rain to 648, keeps previous default and splash cap of 96. Max-density runtime/FPS test pending.
 P2A/B/C implemented in source: world-space chunk rain, improved ground impacts, terrain and opaque-model wetness, moving projected cloud shadows, lightning and delayed synthesized thunder with existing volume controls. Individual toggles/persistence. CI/audio/visual/performance pending; no water/roof impacts or actual puddle geometry. Preserve approved foam/clouds and >=60 FPS.
 P2B adds terrain wetness, projected cloud shadows, lightning and delayed thunder event; audio playback and opaque object wetness P2C next. P2A world rain and impacts included.
 P1 build/publish 49381340521 passed, owner rejects screen rain/impacts. P2A world cells and exact terrain placement; P2B wetness, moving cloud shadows, lightning/thunder requested next.

@@ -853,14 +853,16 @@ void RendererSdl3Gpu::DrawRain(SDL_GPUCommandBuffer* commandBuffer,SDL_GPURender
     if(cfg.pwRainStreaks){
         data.mode={0,0,day,0};
         data.up={glm::normalize(glm::vec3(0,1,0)-wind*_pwWeather.sample.wind*0.22f),0};
-        const float density=std::clamp(amount*cfg.pwRainDensity,0.0f,1.0f);
+        const float density=std::clamp(amount*cfg.pwRainDensity,0.0f,2.0f);
+        const unsigned candidates=density>1.0f?pw::kRainMaxPerChunk:pw::kRainBasePerChunk;
         auto flush=[&](){if(count){SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));DrawGeometry(pass,pipeline,*_spriteQuad,count);count=0;}};
         for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z){
             const auto c=cell+glm::ivec3(x,y,z);
             const uint32_t seed=pw::RainChunkSeed(c.x,c.y,c.z,uint32_t(cfg.pwWeatherSeed));
-            for(unsigned k=0;k<12;++k){
+            for(unsigned k=0;k<candidates;++k){
                 const uint32_t id=pw::WeatherHash(seed+k*31337u);
-                if(pw::WeatherRandom(id)>density)continue;
+                const float chance=pw::RainCandidateChance(k,density);
+                if(chance<=0||pw::WeatherRandom(id)>chance)continue;
                 const float speed=0.8f+0.45f*pw::WeatherRandom(id+1);
                 const double phase=_pwRainClock*speed+pw::WeatherRandom(id+2);
                 const float cycle=float(phase-std::floor(phase));

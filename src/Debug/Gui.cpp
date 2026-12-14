@@ -689,11 +689,11 @@ bool Gui::ShowMenu() noexcept
                 edited |= ImGui::SliderFloat("Low fog density",&graphics.pwFogDensity,0,1,"%.2f");
                 edited |= ImGui::SliderFloat("Fog visibility distance",&graphics.pwFogDistance,40,600,"%.0f");
                 edited |= ImGui::Checkbox("Visible rain",&graphics.pwRainStreaks);
-                edited |= ImGui::SliderFloat("Rain density",&graphics.pwRainDensity,0,1,"%.2f");
+                edited |= ImGui::SliderFloat("Rain density (up to 2x)",&graphics.pwRainDensity,0,2,"%.2f");
                 edited |= ImGui::Checkbox("Terrain impact sprites",&graphics.pwRainSplashes);
                 edited |= ImGui::SliderFloat("Splash density",&graphics.pwSplashDensity,0,1,"%.2f");
                 edited |= ImGui::SliderFloat("Splash radius",&graphics.pwSplashRadius,15,90,"%.0f");
-                ImGui::Text("Rain budget estimate: %u / 324 | splashes: %u / 96",graphics.pwRainStreakCount,graphics.pwRainSplashCount);
+                ImGui::Text("Rain budget estimate: %u / %u | splashes: %u / %u",graphics.pwRainStreakCount,pw::kRainStreakCap,graphics.pwRainSplashCount,pw::kRainSplashCap);
                 edited |= ImGui::Checkbox("Surface wetness",&graphics.pwWetSurfaces);
                 edited |= ImGui::SliderFloat("Wetness strength",&graphics.pwWetnessStrength,0,1,"%.2f");
                 ImGui::Text("Current wetness: %.0f%%",graphics.pwSurfaceWetness*100);

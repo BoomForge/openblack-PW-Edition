@@ -68,7 +68,7 @@
     X(float,pwFogDistance,40,600) \
     X(bool,pwRainStreaks,0,1) \
     X(bool,pwRainSplashes,0,1) \
-    X(float,pwRainDensity,0,1) \
+    X(float,pwRainDensity,0,2) \
     X(float,pwSplashDensity,0,1) \
     X(float,pwSplashRadius,15,90) \
     X(bool,pwWetSurfaces,0,1) \

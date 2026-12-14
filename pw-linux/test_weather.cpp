@@ -10,7 +10,12 @@ int main(){
     assert(!storm.Update(0,false,0,0,false,12,false)&&storm.wetness==0);
     const auto pcm=BuildThunderPCM();assert(pcm.size()==88200&&pcm==BuildThunderPCM()&&*std::max_element(pcm.begin(),pcm.end())>100);
     assert(RainChunkSeed(1,2,3,4)==RainChunkSeed(1,2,3,4)&&RainChunkSeed(1,2,3,4)!=RainChunkSeed(2,2,3,4));
-    assert(RainStreakCount(0,1)==0&&RainStreakCount(1,1)==324&&RainStreakCount(1,2)==324);
+    assert(RainStreakCount(0,1)==0&&RainStreakCount(1,1)==324&&RainStreakCount(1,2)==648);
+    assert(RainStreakCount(1,0.85f)==275&&RainStreakCount(1,3)==648);
+    assert(kRainSplashCap==96&&kRainBatch==96);
+    assert(RainCandidateChance(0,0.85f)==0.85f&&RainCandidateChance(12,0.85f)==0);
+    assert(RainCandidateChance(11,1.5f)==1&&RainCandidateChance(12,1.5f)==0.5f);
+    assert(RainCandidateChance(23,2)==1&&RainCandidateChance(24,2)==0);
     assert(FogRayDensity(100,200,0,40)==0&&FogRayDensity(0,0,0,40)==1);
     assert(std::abs(FogRayDensity(0,40,0,40)-0.5f)<1e-6f);
     assert(std::abs(FogRayDensity(40,0,0,40)-0.5f)<1e-6f);

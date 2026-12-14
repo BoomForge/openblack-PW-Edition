@@ -64,11 +64,12 @@ struct WeatherController {
         if(active){sample=start=kWeatherSamples[target];elapsed=transition;hold=0;}
     }
 };
-inline constexpr unsigned kRainStreakCap=324,kRainSplashCap=96,kRainBatch=96;
+inline constexpr unsigned kRainBasePerChunk=12,kRainMaxPerChunk=24,kRainChunkCount=27;
+inline constexpr unsigned kRainStreakCap=kRainMaxPerChunk*kRainChunkCount,kRainSplashCap=96,kRainBatch=96;
 inline constexpr float kRainChunk=28.0f;
 inline uint32_t RainChunkSeed(int x,int y,int z,uint32_t seed){return WeatherHash(uint32_t(x)*73856093u^uint32_t(y)*83492791u^uint32_t(z)*19349663u^seed);}
 inline unsigned RainStreakCount(float amount,float density){
-    return unsigned(std::lround(kRainStreakCap*std::clamp(amount*density,0.0f,1.0f)));
+    return unsigned(std::lround(kRainBasePerChunk*kRainChunkCount*std::clamp(amount*density,0.0f,2.0f)));
 }
 inline float WetnessStep(float wet,float rain,float dt){
     const float target=std::clamp(rain*1.5f,0.0f,1.0f);
@@ -108,6 +109,11 @@ inline std::vector<int16_t> BuildThunderPCM(){
         samples[i]=int16_t(std::lround(std::clamp((low*4.5f+mid*1.0f)*envelope+crack*attack,-0.9f,0.9f)*32767));
     }
     return samples;
+}
+// Keep the original 12 candidates and their probabilities at density <= 1.
+inline float RainCandidateChance(unsigned candidate,float effectiveDensity){
+    if(candidate>=kRainMaxPerChunk)return 0;
+    return std::clamp(effectiveDensity-(candidate>=kRainBasePerChunk?1.0f:0.0f),0.0f,1.0f);
 }
 // Integral of a ground-level density that declines linearly to zero at fogTop.
 inline float FogPrimitive(float y,float base,float thickness){
