@@ -44,6 +44,7 @@
 #include "Camera/Camera.h"
 #include "Debug/DebugGuiInterface.h"
 #include "ECS/Components/Sprite.h"
+#include "ECS/Components/Hand.h"
 #include "ECS/Components/Transform.h"
 #include "ECS/Registry.h"
 #include "ECS/Systems/RenderingSystemInterface.h"
@@ -967,7 +968,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 			SDL_BindGPUVertexStorageBuffers(pass, 0, &_sceneMatrices, 1);
 		}
 		const auto drawFootprints = [&](entt::id_type meshId, const auto& instances, uint32_t matrixOffset) {
-			if (!meshes.Contains(meshId) || instances.count == 0)
+			if ((drawDesc.hideHand&&meshId==openblack::ecs::components::Hand::k_MeshId)||!meshes.Contains(meshId) || instances.count == 0)
 			{
 				return;
 			}
@@ -1415,7 +1416,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 	const auto& meshes = Locator::resources::value().GetMeshes();
 	const auto drawMeshBatch = [&](entt::id_type meshId, const auto& instances, glm::uvec4 offsets, const auto& meshPipelines,
 	                               bool vegetation) {
-		if (instances.count == 0 || !meshes.Contains(meshId) || (!vegetation && !_entityBoneOffsets.contains(meshId)))
+		if ((desc.hideHand&&meshId==openblack::ecs::components::Hand::k_MeshId)||instances.count == 0 || !meshes.Contains(meshId) || (!vegetation && !_entityBoneOffsets.contains(meshId)))
 		{
 			return;
 		}

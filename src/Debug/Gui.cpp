@@ -753,6 +753,7 @@ bool Gui::ShowMenu() noexcept
 		{
             auto& capture=game.Capture();
             ImGui::InputText("Capture folder",&capture.folder);
+            ImGui::Checkbox("Hide hand in photos and cinematics",&capture.hideHand);
             if(ImGui::Button("Take photo (F12)"))game.CapturePhoto();
             if(ImGui::Button("Enter photo mode (F10)"))capture.photo=true;
             ImGui::TextWrapped("Photo mode hides editor UI. F12 captures PNG; F10 or Esc exits.");
@@ -791,7 +792,16 @@ bool Gui::ShowMenu() noexcept
                 if(ImGui::Button("Load camera path"))pw::LoadCapturePath(path,capture.keys,capture.segment,capture.fps,capture.smooth,capture.status);
                 if(ImGui::Button("Preview path"))game.StartCameraPath(false);
                 if(ImGui::Button("Record path to video"))game.StartCameraPath(true);
-                ImGui::TextWrapped("Recording uses current window resolution and fixed camera frames. Esc stops. FFmpeg encodes MP4 if installed; PNG frames remain. Silent video; keep window size unchanged.");
+                ImGui::TextWrapped("MP4 recording uses temporary frames. Only a verified complete MP4 triggers automatic cleanup. Silent video; keep window size unchanged. Ubuntu requires FFmpeg.");
+                if(ImGui::Button("Check video encoder")&&game.CheckCaptureEncoder())capture.status="Video encoder ready";
+                if(ImGui::BeginMenu("Recover previous image sequence")){
+                    ImGui::InputText("Existing take folder",&capture.recoverFolder);
+                    ImGui::SliderInt("Original recording FPS",&capture.recoverFps,24,60);
+                    if(ImGui::Button("Convert to MP4 and remove verified frames"))
+                        game.EncodeCaptureFolder(capture.recoverFolder,capture.recoverFps);
+                    ImGui::TextWrapped("Only the numbered frame PNGs in this folder are removed after verification. Photos and camera paths are preserved.");
+                    ImGui::EndMenu();
+                }
                 ImGui::EndMenu();
             }
             if(!capture.status.empty())ImGui::TextWrapped("%s",capture.status.c_str());

@@ -65,6 +65,7 @@ public:
 		bool drawFootpaths;
 		bool drawStreams;
 		bool cullBack;
+        bool hideHand=false; // Render-only capture option; copied to reflection and shadow passes.
 	};
 
 	struct L3DMeshSubmitDesc

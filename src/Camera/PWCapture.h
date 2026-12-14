@@ -89,7 +89,9 @@ struct CaptureState {
     std::vector<CaptureKey> keys;
     float segment=5,elapsed=0;
     int fps=30;
-    bool smooth=true,photo=false,playing=false,recording=false,encoding=false;
+    bool smooth=true,photo=false,playing=false,recording=false,encoding=false,hideHand=true;
+    std::string recoverFolder;
+    int recoverFps=30;
     unsigned frame=0,total=0;
     std::filesystem::path take,pending;
 };

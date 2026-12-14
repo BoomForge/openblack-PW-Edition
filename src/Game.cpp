@@ -901,6 +901,7 @@ bool Game::Run() noexcept
 			    .drawFootpaths = config.drawFootpaths,
 			    .drawStreams = config.drawStreams,
 			    .cullBack = false,
+                .hideHand = _capture.hideHand&&(_capture.photo||_capture.playing||!_capture.pending.empty()),
 			};
 			if (_requestScreenshot && _requestScreenshot->first <= _frameCount)
 			{
@@ -1025,6 +1026,7 @@ void Game::StartCameraPath(bool record) noexcept
     try{
         if(!pw::ValidCapturePath(_capture.keys,_capture.segment,_capture.fps))throw std::runtime_error("Use 2-64 valid poses, total duration <=180 seconds");
         if(record){
+            if(!CheckCaptureEncoder())return;
             const auto folder=std::filesystem::absolute(_capture.folder);
             std::filesystem::create_directories(folder);
             _capture.take=pw::UniqueCapture(folder,"video-","");
@@ -1035,7 +1037,7 @@ void Game::StartCameraPath(bool record) noexcept
         _capture.elapsed=0;_capture.frame=0;
         _capture.total=pw::CaptureFrames(_capture.keys.size(),_capture.segment,_capture.fps);
         _capture.playing=true;_capture.recording=record;_capture.photo=true;
-        _capture.status=record?"Recording fixed-step frames (Esc finishes)":"Previewing camera path (Esc stops)";
+        _capture.status=record?"Recording MP4 take (Esc finishes; temporary frames cleaned after verification)":"Previewing camera path (Esc stops)";
     }catch(const std::exception& e){_capture.status=e.what();}
 }
 void Game::UpdateCaptureCamera(float dt) noexcept
@@ -1080,21 +1082,47 @@ void Game::StopCameraPath(bool encode) noexcept
     if(!record){c.status="Camera preview stopped";return;}
     c.status="Frames saved: "+c.take.string();
     if(!encode||c.frame==0||_captureEncoder)return;
+    EncodeCaptureFolder(c.take,c.fps,c.frame);
+}
+bool Game::CheckCaptureEncoder() noexcept
+{
+    const char* helper=std::getenv("PW_CAPTURE_HELPER");
+    if(!helper||!*helper){
+        _capture.status="Video helper unavailable; launch using the PW Editor updater/launcher";
+        return false;
+    }
+    const char* args[]={"python3",helper,"--check",nullptr};
+    auto* process=SDL_CreateProcess(args,false);
+    int exit=-1;
+    const bool ready=process&&SDL_WaitProcess(process,true,&exit)&&exit==0;
+    if(process)SDL_DestroyProcess(process);
+    if(!ready)_capture.status="Video encoder unavailable. On Ubuntu run: sudo apt install ffmpeg. See logs/latest.log.";
+    return ready;
+}
+void Game::EncodeCaptureFolder(const std::filesystem::path& take,int fps,unsigned expected) noexcept
+{
+    auto& c=_capture;
+    if(c.playing||c.encoding||_captureEncoder)return;
+    if(!CheckCaptureEncoder())return;
     try{
-        const auto input=(c.take/"frame-%06d.png").string(),output=(c.take/"video.mp4").string(),fps=std::to_string(c.fps);
-        // No shell: paths with spaces are passed as independent arguments.
-        const char* args[]={"ffmpeg","-nostdin","-hide_banner","-loglevel","error","-n","-framerate",fps.c_str(),"-i",input.c_str(),"-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2","-c:v","libx264","-preset","fast","-pix_fmt","yuv420p","-movflags","+faststart",output.c_str(),nullptr};
+        const auto folder=std::filesystem::absolute(take);
+        if(take.empty()||!std::filesystem::is_directory(folder))throw std::runtime_error("Choose the folder containing the original frame-000000.png sequence");
+        c.take=folder;
+        const auto path=folder.string(),rate=std::to_string(fps),count=std::to_string(expected);
+        const char* helper=std::getenv("PW_CAPTURE_HELPER");
+        const char* args[]={"python3",helper,"--take",path.c_str(),"--fps",rate.c_str(),"--expected",count.c_str(),nullptr};
         _captureEncoder=SDL_CreateProcess(args,false);
         c.encoding=_captureEncoder!=nullptr;
-        c.status=c.encoding?"Encoding MP4; source frames retained":"FFmpeg unavailable; PNG sequence retained: "+c.take.string();
+        c.status=c.encoding?"Encoding and verifying MP4; temporary frames removed only on success":"Cannot start encoder; frames retained: "+path;
     }catch(const std::exception& e){c.status=e.what();}
 }
+
 void Game::PollCaptureEncoder() noexcept
 {
     if(!_captureEncoder)return;
     int exit=0;
     if(SDL_WaitProcess(_captureEncoder,false,&exit)){
         SDL_DestroyProcess(_captureEncoder);_captureEncoder=nullptr;_capture.encoding=false;
-        _capture.status=exit==0?"Video saved: "+(_capture.take/"video.mp4").string():"MP4 encoding failed; frames retained: "+_capture.take.string();
+        _capture.status=exit==0?"Video saved (temporary frames removed): "+(_capture.take/"video.mp4").string():exit==3?"Video saved; some temporary frames could not be removed: "+_capture.take.string():"MP4 encoding failed; frames retained. See logs/latest.log: "+_capture.take.string();
     }
 }

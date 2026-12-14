@@ -105,6 +105,8 @@ public:
     void UpdateCaptureCamera(float dt) noexcept;
     void FinishCaptureFrame() noexcept;
     void PollCaptureEncoder() noexcept;
+    void EncodeCaptureFolder(const std::filesystem::path& take,int fps,unsigned expected=0) noexcept;
+    bool CheckCaptureEncoder() noexcept;
 
 	static Game* Instance() { return sInstance; }
 

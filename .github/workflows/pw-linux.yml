@@ -23,7 +23,7 @@ jobs:
       - name: Install build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y gcc-14 g++-14 ccache ninja-build autoconf autoconf-archive automake libtool libgl1-mesa-dev libglu1-mesa-dev libltdl-dev libxext-dev libwayland-dev libwayland-egl-backend-dev mesa-vulkan-drivers
+          sudo apt-get install -y gcc-14 g++-14 ccache ninja-build autoconf autoconf-archive automake libtool libgl1-mesa-dev libglu1-mesa-dev libltdl-dev libxext-dev libwayland-dev libwayland-egl-backend-dev mesa-vulkan-drivers ffmpeg
       - name: Verify toolchain
         run: |
           "$CC" --version
@@ -65,6 +65,7 @@ jobs:
           /tmp/pw-camera-test
           g++-14 -std=c++20 -Isrc pw-linux/test_capture.cpp -o /tmp/pw-capture-test
           /tmp/pw-capture-test
+          python3 pw-linux/test_capture_video.py
           g++-14 -std=c++20 -Isrc pw-linux/test_bc_decode.cpp -o /tmp/pw-bc-test
           /tmp/pw-bc-test
           g++-14 -std=c++20 -Isrc pw-linux/test_obj_import.cpp -o /tmp/pw-obj-test
@@ -122,7 +123,7 @@ jobs:
         run: |
           mkdir -p dist/BW-PW
           cmake --install cmake-build-presets/ninja-multi-vcpkg --config Release --prefix "$PWD/dist/BW-PW/runtime"
-          cp pw-linux/play.sh pw-linux/install-desktop.sh pw-linux/pw_manager.py pw-linux/README.md HANDOFF.md dist/BW-PW/
+          cp pw-linux/play.sh pw-linux/install-desktop.sh pw-linux/pw_manager.py pw-linux/pw_capture_video.py pw-linux/README.md HANDOFF.md dist/BW-PW/
           mkdir -p dist/BW-PW/runtime/share/pw/water
           cp assets/pw/water/Foam2.png assets/pw/water/CREST-LICENSE.txt dist/BW-PW/runtime/share/pw/water/
           test "$(git hash-object dist/BW-PW/runtime/share/pw/water/Foam2.png)" = 452ab8aea03eae7852f114ec5ce5da9c3b439e82
