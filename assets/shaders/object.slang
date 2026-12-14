@@ -152,10 +152,12 @@ float4 fragmentMain(VOut input) : SV_Target
             n=reliefNormal(n,input.worldPosition.xyz,height,skyAlphaThreshold.w*0.22);
         }
         if(material.surface.z>0.5) {rough=max(rough,0.72);metal=0.0;}
+        else rough=lerp(rough,max(0.28,rough*0.45),material.surface.w);
         float3 light=normalize(float3(-0.55,0.65,-0.38));
         float3 pbr=pbrLight(color.rgb,n,v,light,rough,metal,brightness,material.surface.y);
         shaded=lerp(shaded,pbr,material.eyeAndPBR.w);
     }
+    shaded*=1.0-material.surface.w*0.18;
     if (color.a <= skyAlphaThreshold.y)
         discard;
     return float4(shaded, color.a);

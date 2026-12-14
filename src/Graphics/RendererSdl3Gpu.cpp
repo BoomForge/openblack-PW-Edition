@@ -2190,7 +2190,7 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			                          shadow&&cutout?std::max(0.25f,threshold):threshold,
 			                          shadow?0.0f:config.pwSoftLighting,
 			                          shadow?0.0f:config.pwSurfaceRelief};
-			const std::array<glm::vec4,3> materialSettings{{skyAlpha,{eye,pbr?std::clamp(config.pwPBRStrength,0.0f,1.0f):0.0f},{hasMap?1.0f:0.0f,std::clamp(config.pwPBRSpecular,0.0f,1.0f),cutout?1.0f:0.0f,0.0f}}};
+			const std::array<glm::vec4,3> materialSettings{{skyAlpha,{eye,pbr?std::clamp(config.pwPBRStrength,0.0f,1.0f):0.0f},{hasMap?1.0f:0.0f,std::clamp(config.pwPBRSpecular,0.0f,1.0f),cutout?1.0f:0.0f,(!shadow&&!cutout)?WeatherWetness():0.0f}}};
 			SDL_PushGPUFragmentUniformData(commandBuffer,0,materialSettings.data(),sizeof(materialSettings));
 			const auto pipelineIndex = shadow?size_t(1):static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);
 			SDL_BindGPUGraphicsPipeline(renderPass, pipelines.at(pipelineIndex));

@@ -76,7 +76,12 @@ private:
 	std::map<std::string, SoundGroup> _soundGroups;
 	/// Music resources are loaded on demand to avoid storing large audio buffers. There are no resource IDs yet
 	std::vector<std::string> _music;
-	float _globalVolume {1.0f};
+	BufferId _weatherThunderBuffer=0;
+    SourceId _weatherThunderSource=0;
+    uint32_t _weatherThunderEvent=0;
+    void StopWeatherThunder();
+    void UpdateWeatherThunder();
+    float _globalVolume {1.0f};
 	float _musicVolume {1.0f};
 	float _sfxVolume {1.0f};
 	entt::entity _musicEntity {entt::null};

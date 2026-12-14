@@ -24,6 +24,8 @@
 #include "Locator.h"
 #include "MpegAudioDecoder.h"
 #include "Resources/Resources.h"
+#include "Resources/PWWeather.h"
+#include "EngineConfig.h"
 #include "WavAudioDecoder.h"
 
 using namespace openblack::ecs::components;
@@ -39,6 +41,8 @@ AudioManager::AudioManager()
 
 AudioManager::~AudioManager()
 {
+    StopWeatherThunder();
+    if(_weatherThunderBuffer)_audioPlayer->DeleteBuffer(_weatherThunderBuffer);
 	auto& registry = Locator::entitiesRegistry::value();
 	registry.Each<Transform, AudioEmitter>([this](entt::entity entity, const Transform&, const AudioEmitter& emitter) {
 		DestroyEmitter(entity);
@@ -52,8 +56,35 @@ AudioManager::~AudioManager()
 	}
 }
 
+void AudioManager::StopWeatherThunder()
+{
+    if(_weatherThunderSource){_audioPlayer->StopSource(_weatherThunderSource);_audioPlayer->DeleteSource(_weatherThunderSource);_weatherThunderSource=0;}
+}
+void AudioManager::UpdateWeatherThunder()
+{
+    if(!Locator::config::has_value()){StopWeatherThunder();return;}
+    const auto& cfg=Locator::config::value();
+    const bool event=cfg.pwThunderEvent!=_weatherThunderEvent;
+    _weatherThunderEvent=cfg.pwThunderEvent;
+    if(!cfg.pwWeatherEnabled||cfg.pwOriginalComparison||!cfg.pwThunder||!cfg.pwLightning){StopWeatherThunder();return;}
+    const float volume=std::clamp(cfg.pwThunderVolume,0.0f,1.0f)*_globalVolume*_sfxVolume;
+    if(event&&volume>0){
+        StopWeatherThunder();
+        if(!_weatherThunderBuffer)_weatherThunderBuffer=_audioPlayer->CreateBuffer(ChannelLayout::Mono,pw::BuildThunderPCM(),22050);
+        if(!_weatherThunderBuffer)return;
+        _weatherThunderSource=_audioPlayer->CreateSource(1.0f,true);
+        if(!_weatherThunderSource)return;
+        _audioPlayer->QueueBuffer(_weatherThunderSource,_weatherThunderBuffer);
+        _audioPlayer->PlaySource(_weatherThunderSource,volume,false);
+    }
+    if(_weatherThunderSource){
+        if(_audioPlayer->GetStatus(_weatherThunderSource)==AudioStatus::Stopped)StopWeatherThunder();
+        else _audioPlayer->SetVolume(_weatherThunderSource,volume);
+    }
+}
 void AudioManager::Stop()
 {
+    StopWeatherThunder();
 	auto& registry = Locator::entitiesRegistry::value();
 	registry.Each<Transform, AudioEmitter>(
 	    [this](entt::entity entity, const Transform&, const AudioEmitter&) { DestroyEmitter(entity); });
@@ -62,6 +93,7 @@ void AudioManager::Stop()
 
 void AudioManager::Update()
 {
+    UpdateWeatherThunder();
 	auto& camera = Locator::camera::value();
 	auto pos = camera.GetOrigin();
 	auto vel = camera.GetOriginVelocity();
