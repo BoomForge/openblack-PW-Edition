@@ -99,7 +99,7 @@ private:
 	                  uint32_t instanceCount = 1) const;
 	void DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, const L3DMesh& mesh,
 	                        const std::array<SDL_GPUGraphicsPipeline*, 6>& pipelines, uint32_t instanceCount,
-	                        uint8_t subMeshIndex, bool drawAll, bool reduced = false, bool shadow = false, glm::vec3 eye = glm::vec3(0)) const;
+	                        uint8_t subMeshIndex, bool drawAll, bool reduced = false, bool shadow = false, glm::vec3 eye = glm::vec3(0), bool placedVegetation = false) const;
 	[[nodiscard]] bool UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, const DrawSceneDesc& desc) noexcept;
 	void DrawSky(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, SDL_GPUGraphicsPipeline* pipeline,
 	             const Camera& camera) const;

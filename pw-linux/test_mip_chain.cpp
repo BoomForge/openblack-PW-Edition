@@ -3,6 +3,9 @@
 #include <cassert>
 int main()
 {
+    std::array<uint8_t,16> fringe{20,120,30,255, 255,255,255,80, 255,255,255,0, 255,255,255,0};
+    pw::PadTransparentRGB(fringe,4,1);
+    assert(fringe[4]==255&&fringe[7]==80&&fringe[8]==20&&fringe[9]==120&&fringe[11]==0&&fringe[12]==20&&fringe[15]==0);
     const std::array<uint8_t,16> base{255,0,0,255,0,0,0,0,0,0,0,0,0,0,0,0};
     auto chain=pw::BuildRGBA8MipChain(base,2,2);
     assert(chain.levels.size()==2&&chain.pixels.size()==20);

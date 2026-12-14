@@ -638,6 +638,9 @@ bool Gui::ShowMenu() noexcept
 			edited |= ImGui::SliderFloat("Contact ambient occlusion", &graphics.pwContactAO, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::Checkbox("Wide AO (extra depth samples)", &graphics.pwWideAO);
 			edited |= ImGui::SliderFloat("Soft material lighting", &graphics.pwSoftLighting, 0.0f, 1.0f, "%.2f");
+            edited |= ImGui::Checkbox("Seat placed trees on terrain",&graphics.pwGroundTrees);
+            edited |= ImGui::Checkbox("Clean foliage cutout",&graphics.pwCleanFoliage);
+            if(graphics.pwCleanFoliage)edited |= ImGui::SliderFloat("Foliage alpha cutoff",&graphics.pwFoliageCutoff,0.2f,0.75f,"%.2f");
 			edited |= ImGui::SliderFloat("Terrain softness", &graphics.pwTerrainSoftness, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Terrain normal smoothing", &graphics.pwTerrainNormalSmooth, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Distance depth of field", &graphics.pwDistanceDOF, 0.0f, 1.0f, "%.2f");

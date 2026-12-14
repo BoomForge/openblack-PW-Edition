@@ -47,8 +47,10 @@ VOut vertexMain(Vertex input, uint instanceID : SV_InstanceID)
         worldPosition.xz += sway.xy * sin(sway.z+sway.w) * max(0.0,worldPosition.y-base.y);
     } else {
         worldPosition.xz += windDirection * sin(sway.z * 0.08 * sway.w) * input.position.y;
-        float2 uv = (base.xz - camera.islandExtent.xy) / (camera.islandExtent.zw - camera.islandExtent.xy);
-        worldPosition.y += heightMap.SampleLevel(uv, 0).r * 170.85 - base.y;
+        if(camera.offsets.z!=2){
+            float2 uv = (base.xz - camera.islandExtent.xy) / (camera.islandExtent.zw - camera.islandExtent.xy);
+            worldPosition.y += heightMap.SampleLevel(uv, 0).r * 170.85 - base.y;
+        }
     }
 
     VOut output;

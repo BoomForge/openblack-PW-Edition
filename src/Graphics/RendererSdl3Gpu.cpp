@@ -1438,7 +1438,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			auto batchOffsets=offsets;batchOffsets.x+=first;if(vegetation)batchOffsets.y+=first;
 			const MeshCamera data {viewProj, glm::vec4(extent.minimum, extent.maximum), batchOffsets};
 			SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));
-			DrawMeshPrimitives(commandBuffer,renderPass,*mesh,meshPipelines,count,std::numeric_limits<uint8_t>::max(),false,reduced,shadow,camera.GetOrigin(Camera::Interpolation::Current));
+			DrawMeshPrimitives(commandBuffer,renderPass,*mesh,meshPipelines,count,std::numeric_limits<uint8_t>::max(),false,reduced,shadow,camera.GetOrigin(Camera::Interpolation::Current),vegetation);
 		};
 		const graphics::L3DSubMesh* lodPart=nullptr;
 		if(!Locator::config::value().pwOriginalComparison&&mesh->IsPWCompleteModel()) for(const auto& part:mesh->GetSubMeshes()) if(part->HasReducedLOD()) {lodPart=part.get();break;}
@@ -1488,7 +1488,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			for (const auto& [meshId, instances] : context.treeInstancedDrawDescs)
 			{
 				drawMeshBatch(meshId, instances,
-				              {_treeMatrixOffset + instances.offset, _treeSwayOffset + instances.offset, 0, 0},
+				              {_treeMatrixOffset + instances.offset, _treeSwayOffset + instances.offset, (!Locator::config::value().pwOriginalComparison&&Locator::config::value().pwGroundTrees)?2u:0u, 0},
 				              pipelines.vegetation, true);
 			}
             if(_pwGrassCount&&!shadow&&!isReflection&&desc.drawIsland&&(_pwGrassIsLocal||meshes.Contains(_pwGrassMesh))) {
@@ -1700,6 +1700,55 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
 	_identityMatrixOffset = identityOffset;
 	matrices.emplace_back(1.0f);
 	const auto& meshes = Locator::resources::value().GetMeshes();
+    if(!liveConfig.pwOriginalComparison&&liveConfig.pwGroundTrees&&!context.treeInstanceData.empty()){
+        // Use the exact rendered triangles (two per cell), not filtered heightmap texels.
+        // One small lookup table per upload; no scan of all triangles per tree.
+        const float cellSize=LandIslandInterface::k_CellSize,blockSize=cellSize*LandIslandInterface::k_CellCount;
+        const auto origin=island.GetExtent().minimum;
+        std::map<std::pair<int,int>,const LandBlock*> blocks;
+        auto blockKey=[&](glm::vec2 p){return std::pair<int,int>{int(std::floor((p.x-origin.x)/blockSize)),int(std::floor((p.y-origin.y)/blockSize))};};
+        for(const auto& block:island.GetBlocks())blocks.emplace(blockKey(block.GetMapPosition()+glm::vec2(0.01f)),&block);
+        auto ground=[&](glm::vec2 pos,float& y){
+            auto it=blocks.find(blockKey(pos));if(it==blocks.end())return false;
+            const auto& block=*it->second;
+            const auto local=pos-block.GetMapPosition();
+            const int x=int(std::floor(local.x/cellSize)),z=int(std::floor(local.y/cellSize));
+            if(x<0||z<0||x>=LandIslandInterface::k_CellCount||z>=LandIslandInterface::k_CellCount)return false;
+            const auto& tris=block.PWVegetationTriangles();
+            const size_t first=2*(size_t(x)*LandIslandInterface::k_CellCount+z);
+            for(size_t j=first;j<std::min(first+2,tris.size());++j){
+                const auto& t=tris[j];
+                const glm::vec2 a(t.positions[0].x,t.positions[0].z),b(t.positions[1].x,t.positions[1].z),c(t.positions[2].x,t.positions[2].z);
+                const auto ab=b-a,ac=c-a,q=local-a;
+                const float det=ab.x*ac.y-ab.y*ac.x;if(std::abs(det)<0.001f)continue;
+                const float u=(q.x*ac.y-q.y*ac.x)/det,v=(ab.x*q.y-ab.y*q.x)/det;
+                if(u<-0.0001f||v<-0.0001f||u+v>1.0001f)continue;
+                if(t.coastAlpha[0]*(1-u-v)+t.coastAlpha[1]*u+t.coastAlpha[2]*v<0.5f)return false;
+                y=t.positions[0].y*(1-u-v)+t.positions[1].y*u+t.positions[2].y*v;return true;
+            }
+            return false;
+        };
+        for(const auto& [id,batch]:context.treeInstancedDrawDescs){
+            if(!meshes.Contains(id))continue;
+            const auto mesh=meshes.Handle(id);
+            auto bounds=mesh->GetBoundingBox();
+            if(mesh->IsPWCompleteModel())for(const auto& part:mesh->GetSubMeshes())if(part->HasPWGeometry()){bounds=part->PWBounds();break;}
+            for(uint32_t i=0;i<batch.count;++i){
+                const size_t index=_treeMatrixOffset+batch.offset+i;
+                if(index>=matrices.size())continue;
+                auto& m=matrices[index];const glm::vec2 pos(m[3].x,m[3].z);
+                float y;if(!ground(pos,y))continue;
+                // Small root footprint seats the trunk into a slope without tilting the canopy.
+                const float scale=glm::length(glm::vec3(m[0]));
+                const float radius=std::clamp(std::min(bounds.Size().x,bounds.Size().z)*scale*0.08f,0.3f,1.25f);
+                for(const auto& offset:std::array<glm::vec2,4>{{{radius,0},{-radius,0},{0,radius},{0,-radius}}}){
+                    float edge;if(ground(pos+offset,edge))y=std::min(y,edge);
+                }
+                const float rootOffset=bounds.minima.y*m[1].y;
+                if(std::isfinite(rootOffset))m[3].y=y-std::clamp(rootOffset,-5.0f,5.0f)-0.15f;
+            }
+        }
+    }
 	for (const auto& [key, instances] : context.instancedDrawDescs)
 	{
 		if (_entityBoneOffsets.contains(key.meshId) || !meshes.Contains(key.meshId))
@@ -2143,7 +2192,7 @@ void RendererSdl3Gpu::SetProfile([[maybe_unused]] bool value) noexcept
 
 void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass,
                                          const L3DMesh& mesh, const std::array<SDL_GPUGraphicsPipeline*, 6>& pipelines,
-                                         uint32_t instanceCount, uint8_t subMeshIndex, bool drawAll, bool reduced, bool shadow, glm::vec3 eye) const
+                                         uint32_t instanceCount, uint8_t subMeshIndex, bool drawAll, bool reduced, bool shadow, glm::vec3 eye, bool placedVegetation) const
 {
 	const auto& textures = Locator::resources::value().GetTextures();
 	const auto config=PWRenderConfig(Locator::config::value());
@@ -2169,8 +2218,9 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 		for (const auto& primitive : (original?subMesh->OriginalPrimitives():subMesh->PrimitivesForLOD(reduced)))
 		{
 			const bool cutout=primitive.alphaTest||primitive.thresholdAlpha;
-			if(shadow&&(primitive.blend==L3DSubMesh::Primitive::BlendMode::Additive||
-			    (!cutout&&(!primitive.depthWrite||primitive.blend!=L3DSubMesh::Primitive::BlendMode::Disabled)))) continue;
+			const bool clean=placedVegetation&&!original&&config.pwCleanFoliage&&primitive.depthWrite&&primitive.blend==L3DSubMesh::Primitive::BlendMode::Standard;
+            if(shadow&&(primitive.blend==L3DSubMesh::Primitive::BlendMode::Additive||
+			    (!cutout&&!clean&&(!primitive.depthWrite||primitive.blend!=L3DSubMesh::Primitive::BlendMode::Disabled)))) continue;
 			const Texture2d* texture = _whiteTexture.get();
 			if (const auto skin = mesh.GetSkins().find(primitive.skinID); skin != mesh.GetSkins().end())
 			{
@@ -2188,14 +2238,14 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			    {toSdl(texture->handle),toSdl(texture->samplerHandle)},
 			    {toSdl(material->handle),toSdl(material->samplerHandle)}};
 			SDL_BindGPUFragmentSamplers(renderPass,0,bindings,2);
-			const float threshold=primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f;
+			const float threshold=clean?std::max(primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f,config.pwFoliageCutoff):(primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f);
 			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(),
-			                          shadow&&cutout?std::max(0.25f,threshold):threshold,
+			                          shadow&&(cutout||clean)?std::max(0.25f,threshold):threshold,
 			                          shadow?0.0f:config.pwSoftLighting,
 			                          shadow?0.0f:config.pwSurfaceRelief};
-			const std::array<glm::vec4,3> materialSettings{{skyAlpha,{eye,pbr?std::clamp(config.pwPBRStrength,0.0f,1.0f):0.0f},{hasMap?1.0f:0.0f,std::clamp(config.pwPBRSpecular,0.0f,1.0f),cutout?1.0f:0.0f,(!shadow&&!cutout)?WeatherWetness():0.0f}}};
+			const std::array<glm::vec4,3> materialSettings{{skyAlpha,{eye,pbr?std::clamp(config.pwPBRStrength,0.0f,1.0f):0.0f},{hasMap?1.0f:0.0f,std::clamp(config.pwPBRSpecular,0.0f,1.0f),(cutout||clean)?1.0f:0.0f,(!shadow&&!cutout&&!clean)?WeatherWetness():0.0f}}};
 			SDL_PushGPUFragmentUniformData(commandBuffer,0,materialSettings.data(),sizeof(materialSettings));
-			const auto pipelineIndex = shadow?size_t(1):static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);
+			const auto pipelineIndex = (shadow||clean)?size_t(1):static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);
 			SDL_BindGPUGraphicsPipeline(renderPass, pipelines.at(pipelineIndex));
 			SDL_DrawGPUIndexedPrimitives(renderPass, primitive.indicesCount, instanceCount, primitive.indicesOffset, 0, 0);
 		}

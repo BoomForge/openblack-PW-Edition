@@ -18,6 +18,10 @@ def png(path, color):
 
 
 class CaptureVideoTests(unittest.TestCase):
+    def test_showcase_quality(self):
+        self.assertEqual(video.H264_QUALITY, ['-c:v', 'libx264', '-preset', 'slow', '-crf', '10'])
+        self.assertEqual(video.MPEG4_QUALITY[-1], '1')
+
     def test_video_and_cleanup(self):
         with tempfile.TemporaryDirectory(prefix="PW video ") as directory:
             folder = pathlib.Path(directory)

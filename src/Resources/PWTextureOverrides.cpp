@@ -1,6 +1,7 @@
 // PW Remastered extension for OpenBlack. GPL-3.0-or-later.
 #include "PWTextureOverrides.h"
 #include "PWMaterialMap.h"
+#include "PWMipChain.h"
 #include <atomic>
 #include <spdlog/spdlog.h>
 
@@ -169,6 +170,7 @@ bool ApplyTexture(openblack::graphics::Texture2d& original, const std::filesyste
         // Preserve the artwork and its original UV mapping, rather than resampling the PNG.
         if (!ValidPackedDimensions(image.width, image.height))
             throw std::runtime_error("PNG must be between 1 and 2048 pixels on each axis");
+        if(original.pwPackId)PadTransparentRGB(image.rgba,image.width,image.height);
         const bool singleChannel=!original.pwPackId&&original.format==TextureFormat::R8;
         std::vector<uint8_t> channel;
         if(singleChannel)

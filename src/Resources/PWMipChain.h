@@ -6,6 +6,28 @@
 #include <span>
 #include <vector>
 namespace pw {
+// Flood RGB from the nearest sufficiently covered texel into fully transparent
+// padding. Alpha and all visible source texels are left intact; no disk edits.
+// Multi-source BFS is linear, runs only on texture import/load.
+inline void PadTransparentRGB(std::span<uint8_t> rgba,unsigned w,unsigned h) {
+    const size_t count=size_t(w)*h;
+    if(!w||!h||w>2048||h>2048||rgba.size()!=count*4)return;
+    bool transparent=false,covered=false;
+    for(size_t i=0;i<count;++i){transparent|=rgba[4*i+3]==0;covered|=rgba[4*i+3]>=128;}
+    if(!transparent||!covered)return;
+    std::vector<uint32_t> donor(count,UINT32_MAX),queue;queue.reserve(count);
+    for(uint32_t i=0;i<count;++i)if(rgba[4*i+3]>=128){donor[i]=i;queue.push_back(i);}
+    for(size_t cursor=0;cursor<queue.size();++cursor){
+        const uint32_t i=queue[cursor],x=i%w,y=i/w;
+        const auto visit=[&](uint32_t j){
+            if(donor[j]!=UINT32_MAX)return;
+            donor[j]=donor[i];
+            queue.push_back(j);
+            if(rgba[4*j+3]==0)for(unsigned c=0;c<3;++c)rgba[4*j+c]=rgba[4*donor[j]+c];
+        };
+        if(x)visit(i-1);if(x+1<w)visit(i+1);if(y)visit(i-w);if(y+1<h)visit(i+w);
+    }
+}
 struct MipLevel { unsigned w,h; std::size_t offset; };
 struct MipChain { std::vector<uint8_t> pixels; std::vector<MipLevel> levels; };
 inline MipChain BuildRGBA8MipChain(std::span<const uint8_t> base,unsigned w,unsigned h,bool alphaWeighted=true)

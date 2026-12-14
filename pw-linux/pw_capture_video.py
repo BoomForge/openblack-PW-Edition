@@ -10,6 +10,9 @@ import subprocess
 import sys
 
 FRAME = re.compile(r"frame-([0-9]{6})\.png")
+# Showcase master: very low compression; compatible 8-bit 4:2:0 MP4.
+H264_QUALITY = ["-c:v", "libx264", "-preset", "slow", "-crf", "10"]
+MPEG4_QUALITY = ["-c:v", "mpeg4", "-q:v", "1"]
 
 
 def encoder():
@@ -22,9 +25,9 @@ def encoder():
     names = {line.split()[1] for line in listing.splitlines()
              if len(line.split()) >= 2 and line.split()[0].startswith("V")}
     if "libx264" in names:
-        return ffmpeg, ffprobe, ["-c:v", "libx264", "-preset", "fast", "-crf", "18"]
+        return ffmpeg, ffprobe, H264_QUALITY.copy()
     if "mpeg4" in names:
-        return ffmpeg, ffprobe, ["-c:v", "mpeg4", "-q:v", "2"]
+        return ffmpeg, ffprobe, MPEG4_QUALITY.copy()
     raise RuntimeError("FFmpeg lacks an MP4 encoder (libx264 or mpeg4)")
 
 

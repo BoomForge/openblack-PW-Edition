@@ -38,7 +38,8 @@ R03-P2 (source preview, CI pending): independent local OBJ/PNG slots with alpha 
 R03-P1 source preview: exact active texture layer whitelist and weighted triangle blend, geometric slope, dry/coastal rejection, deterministic sampling, GPU instances, bounded distance and count, one mesh rule, live controls and island-specific persistence. Dedicated CI/runtime pending. Follow-up: path overlays, multiple rules/custom mesh slots, spatial cache/frustum culling, shadows/reflection and visual/performance acceptance.
 Deterministic terrain-aware scatter, grass-only material/slope/height filtering, exclude paths, buildings, water and steep cliffs; use low-poly instanced cards/tufts, distance/density budget, frustum culling, fade, optional animation and cheap lighting. No changes to original gameplay/collision. Controls Off/Low/High and density/range, saved in Custom. Acceptance: stable coverage, no obvious popping/overlap, grass off has no draw cost, measurable performance on lower-end configuration.
 
-## R04 — Vegetation motion and lighting (Planned)
+## R04 — Vegetation motion and lighting (P1 grounding and alpha cleanup; source preview)
+Owner reports placed trees floating and leaf halos. Exact rendered terrain height and small root footprint for placed trees, remaster-only clean cutout and transparent RGB padding on packed overrides, adjustable controls. CI and visual/performance acceptance pending.
 Wind with coherent gusts, separate trunk stability and leaf motion, optional foliage transmission, alpha-safe material and shadow matching, preserve remastered UVs and silhouettes. Keep deformation GPU-side and scalable. Acceptance: vegetation visibly alive, no swimming textures or mismatched shadow motion, disabled fallback.
 
 ## R05 — Water and shoreline (In progress; owner reprioritised)
@@ -71,6 +72,7 @@ Owner's art production: upgrade terrain/nature, then architecture, props, UI and
 ## Update after EVERY step
 Update relevant checkboxes/status, dates, evidence and next dependency. Keep incomplete items unchecked. Any new task gets a stable ID, scope, acceptance criteria and status. Use AGENTS.md mandatory procedure; preserve HANDOFF historical entries. A docs-only commit does not establish new engine acceptance.
 
-## R10 — Editor camera, photo and cinematic capture (P2 closure preview; CI pending)
+## R10 — Editor camera, photo and cinematic capture (Owner approves P2 workflow; P3 quality refinement pending CI)
+P2 dedicated build/publish 49403500241 passed; owner confirms video works well. P3 showcase export CRF10 slow H264 / q1 MPEG4 fallback, verified frame cleanup unchanged. Final quality verification pending; defer further camera features.
 P1 run 49388475095 passed; owner accepts camera controls/paths, reports PNG only. P2 default hide hand during capture, preflight and packaged verified MP4 conversion/automatic numbered frame cleanup, recovery of old sequences. Final owner acceptance after MP4 and hand test. Further cinematic extras deferred.
 Pitch-relative modern navigation; UI-free photo mode, configurable folder and PNG; editable coordinate/look-at waypoints, spline preview, path save/load, fixed-step frame recording and optional MP4 via FFmpeg. Pending CI, runtime capture, camera return, disk and performance tests. Future in-world handles, timeline, FOV keys, simulation-time determinism and optional live/audio capture. P2D weather dedicated run 49386645753 passed.
