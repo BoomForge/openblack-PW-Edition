@@ -8,6 +8,8 @@
  *******************************************************************************/
 
 #include "Resources/Loaders.h"
+#include "Resources/PWTextureOverrides.h"
+#include "Resources/PWBCDecode.h"
 
 #include <iostream>
 #include <ranges>
@@ -48,6 +50,7 @@ L3DLoader::result_type L3DLoader::operator()(FromBufferTag, const std::string& d
 L3DLoader::result_type L3DLoader::operator()(FromDiskTag, const std::filesystem::path& path) const
 {
 	auto mesh = std::make_shared<graphics::L3DMesh>(path.stem().string());
+	mesh->SetPWSourcePath(path);
 	auto pathExt = string_utils::LowerCase(path.extension().string());
 
 	if (pathExt == ".l3d")
@@ -77,7 +80,7 @@ L3DLoader::result_type L3DLoader::operator()(FromDiskTag, const std::filesystem:
 Texture2dLoader::result_type Texture2dLoader::operator()(FromPackTag, const std::string& name,
                                                          const pack::G3DTexture& g3dTexture) const
 {
-	// some assumptions:
+    // some assumptions:
 	// - no mipmaps
 	// - no cubemap or volume textures
 	// - always dxt1 or dxt3
@@ -104,6 +107,27 @@ Texture2dLoader::result_type Texture2dLoader::operator()(FromPackTag, const std:
 	    glm::u16vec2(static_cast<uint16_t>(g3dTexture.ddsHeader.width), static_cast<uint16_t>(g3dTexture.ddsHeader.height));
 	auto texture = Locator::rendererInterface::value().CreateTexture2d(name, g3dTexture.ddsData, resolution, 1, internalFormat,
 	                                                                   graphics::Wrapping::Repeat, graphics::Filter::Linear);
+	if (texture)
+	{
+		texture->pwPackId = g3dTexture.header.id;
+		const auto path = pw::PackedPath(g3dTexture.header.id);
+		std::error_code ec;
+		try
+		{
+			const unsigned kind=internalFormat==graphics::TextureFormat::BlockCompression1?1:internalFormat==graphics::TextureFormat::BlockCompression2?2:3;
+			pw::Image base{resolution.x,resolution.y,pw::DecodeBC(g3dTexture.ddsData,resolution.x,resolution.y,kind)};
+			pw::BuildPackedMaterial(*texture,base,g3dTexture.header.id,path.empty()||!std::filesystem::exists(path,ec));
+		}
+		catch(const std::exception& ex){SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW generated material fallback: {}",ex.what());}
+		if (!path.empty() && std::filesystem::exists(path, ec))
+		{
+			std::string error;
+			if (pw::ApplyPacked(*texture, path, false, error))
+				SPDLOG_LOGGER_INFO(spdlog::get("game"), "PW loaded texture override: {}", path.string());
+			else
+				SPDLOG_LOGGER_WARN(spdlog::get("game"), "PW ignored {}: {}", path.string(), error);
+		}
+	}
 	return texture;
 }
 
@@ -159,6 +183,18 @@ Texture2dLoader::result_type Texture2dLoader::operator()(FromDiskTag, const std:
 	const auto resolution = glm::u16vec2(width, height);
 	auto texture = Locator::rendererInterface::value().CreateTexture2d(name, data, resolution, 1, format,
 	                                                                   graphics::Wrapping::Repeat, graphics::Filter::Linear);
+	if (texture)
+    {
+        texture->pwRawSource = rawTexturePath.string();
+        const auto path=pw::OverridePath(*texture);
+        std::error_code ec;
+        if(!path.empty()&&std::filesystem::exists(path,ec))
+        {
+            std::string error;
+            if(!pw::ApplyTexture(*texture,path,false,error))
+                SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW ignored raw override {}: {}",path.string(),error);
+        }
+    }
 	return texture;
 }
 

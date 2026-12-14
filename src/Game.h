@@ -19,9 +19,11 @@
 #include <spdlog/common.h>
 
 #include "EngineConfig.h"
+#include "Camera/PWCapture.h"
 #include "Windowing/WindowingInterface.h" // For DisplayMode
 
 union SDL_Event;
+struct SDL_Process;
 
 namespace openblack
 {
@@ -96,11 +98,22 @@ public:
 	[[nodiscard]] const glm::vec2& GetMousePosition() const { return _mousePosition; }
 
 	void RequestScreenshot(const std::filesystem::path& path) noexcept;
+    pw::CaptureState& Capture() noexcept {return _capture;}
+    void CapturePhoto() noexcept;
+    void StartCameraPath(bool record) noexcept;
+    void StopCameraPath(bool encode=true) noexcept;
+    void UpdateCaptureCamera(float dt) noexcept;
+    void FinishCaptureFrame() noexcept;
+    void PollCaptureEncoder() noexcept;
+    void EncodeCaptureFolder(const std::filesystem::path& take,int fps,unsigned expected=0) noexcept;
+    bool CheckCaptureEncoder() noexcept;
 
 	static Game* Instance() { return sInstance; }
 
 private:
 	static Game* sInstance;
+    pw::CaptureState _capture;
+    SDL_Process* _captureEncoder=nullptr;
 
 	/// path to Lionhead Studios Ltd/Black & White folder
 	const std::filesystem::path _gamePath;

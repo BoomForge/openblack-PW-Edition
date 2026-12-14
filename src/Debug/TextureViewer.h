@@ -10,8 +10,12 @@
 #pragma once
 
 #include <entt/fwd.hpp>
+#include <string>
 
 #include "Window.h"
+#include "PWTexturePanel.h"
+#include <vector>
+#include <cstddef>
 
 namespace openblack::debug::gui
 {
@@ -27,7 +31,14 @@ protected:
 	void ProcessEventAlways(const SDL_Event& event) noexcept override;
 
 private:
-	entt::id_type _selectedTexture;
+	entt::id_type _selectedTexture {};
+    int _terrainLayer=-1;
+	PWTexturePanel _panel;
+	struct Entry { entt::id_type id; std::string label; std::string category; };
+	std::vector<Entry> _catalog;
+	size_t _catalogSize = 0;
+	bool _catalogBuilt = false;
+	void BuildCatalog();
 	ImGuiTextFilter _filter;
 };
 } // namespace openblack::debug::gui

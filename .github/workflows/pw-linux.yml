@@ -1,0 +1,173 @@
+name: PW Linux build
+on:
+  push:
+    branches: ['ci-tests/pw1-3']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: pw-linux-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    env:
+      CC: gcc-14
+      CXX: g++-14
+      CCACHE_MAXSIZE: 500M
+      CCACHE_COMPILERCHECK: content
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 g++-14 ccache ninja-build autoconf autoconf-archive automake libtool libgl1-mesa-dev libglu1-mesa-dev libltdl-dev libxext-dev libwayland-dev libwayland-egl-backend-dev mesa-vulkan-drivers ffmpeg
+      - name: Verify toolchain
+        run: |
+          "$CC" --version
+          "$CXX" --version
+          ninja --version
+          ccache --version
+      - uses: lukka/get-cmake@latest
+      - uses: lukka/run-vcpkg@v11
+        with:
+          vcpkgJsonGlob: vcpkg.json
+      - name: Prepare persistent build caches
+        id: cache-identity
+        shell: bash
+        run: |
+          export CCACHE_DIR="$RUNNER_TEMP/pw-ccache"
+          echo "CCACHE_DIR=$CCACHE_DIR" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/pw-vcpkg-cache" "$CCACHE_DIR"
+          fingerprint=$( { git rev-parse HEAD:vcpkg; "$CC" --version; "$CXX" --version; sha256sum vcpkg.json; } | sha256sum | cut -d' ' -f1)
+          echo "fingerprint=$fingerprint" >> "$GITHUB_OUTPUT"
+          echo "VCPKG_BINARY_SOURCES=clear;files,$RUNNER_TEMP/pw-vcpkg-cache,readwrite" >> "$GITHUB_ENV"
+          ccache --zero-stats
+      - name: Restore dependency binary cache
+        id: deps-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pw-vcpkg-cache
+          key: pw-vcpkg-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-identity.outputs.fingerprint }}
+      - name: Restore compiler object cache
+        id: objects-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/pw-ccache
+          key: pw-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-identity.outputs.fingerprint }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            pw-ccache-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.cache-identity.outputs.fingerprint }}-
+      - name: PW camera modifier regression
+        run: |
+          g++-14 -std=c++17 -Isrc pw-linux/test_camera_modifiers.cpp -o /tmp/pw-camera-test
+          /tmp/pw-camera-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_capture.cpp -o /tmp/pw-capture-test
+          /tmp/pw-capture-test
+          python3 pw-linux/test_capture_video.py
+          g++-14 -std=c++20 -Isrc pw-linux/test_bc_decode.cpp -o /tmp/pw-bc-test
+          /tmp/pw-bc-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_obj_import.cpp -o /tmp/pw-obj-test
+          /tmp/pw-obj-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_texture_dimensions.cpp -o /tmp/pw-texture-dimensions-test
+          /tmp/pw-texture-dimensions-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_visibility.cpp -o /tmp/pw-visibility-test
+          /tmp/pw-visibility-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_auto_lod.cpp -o /tmp/pw-auto-lod-test
+          /tmp/pw-auto-lod-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_mip_chain.cpp -o /tmp/pw-mip-test
+          /tmp/pw-mip-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_shadow_policy.cpp -o /tmp/pw-shadow-test
+          /tmp/pw-shadow-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_material_map.cpp -o /tmp/pw-material-test
+          /tmp/pw-material-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_visual_settings.cpp -o /tmp/pw-visual-settings-test
+          /tmp/pw-visual-settings-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_terrain_tiling.cpp -o /tmp/pw-terrain-tiling-test
+          /tmp/pw-terrain-tiling-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_vegetation.cpp -o /tmp/pw-vegetation-test
+          /tmp/pw-vegetation-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_shore_foam.cpp -o /tmp/pw-shore-foam-test
+          /tmp/pw-shore-foam-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_weather.cpp -o /tmp/pw-weather-test
+          /tmp/pw-weather-test
+          g++-14 -std=c++17 -Isrc pw-linux/test_quit_policy.cpp -o /tmp/pw-quit-policy-test
+          /tmp/pw-quit-policy-test
+      - name: Configure and restore dependencies
+        run: |
+          cmake --preset ninja-multi-vcpkg -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+      - name: Save dependency binary cache
+        if: steps.deps-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pw-vcpkg-cache
+          key: ${{ steps.deps-cache.outputs.cache-primary-key }}
+      - name: Compile engine
+        run: |
+          cmake --build --preset ninja-multi-vcpkg-release --parallel 2
+      - name: Compiler cache statistics
+        if: always()
+        run: |
+          if command -v ccache >/dev/null; then ccache --show-stats; fi
+      - name: Save compiler object cache
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/pw-ccache
+          key: ${{ steps.objects-cache.outputs.cache-primary-key }}
+      - name: Test
+        env:
+          SDL_VIDEO_DRIVER: offscreen
+        run: ctest --test-dir cmake-build-presets/ninja-multi-vcpkg -C Release --output-on-failure
+      - name: Stage runtime
+        run: |
+          mkdir -p dist/BW-PW
+          cmake --install cmake-build-presets/ninja-multi-vcpkg --config Release --prefix "$PWD/dist/BW-PW/runtime"
+          cp pw-linux/play.sh pw-linux/install-desktop.sh pw-linux/pw_manager.py pw-linux/pw_capture_video.py pw-linux/README.md HANDOFF.md dist/BW-PW/
+          mkdir -p dist/BW-PW/runtime/share/pw/water
+          cp assets/pw/water/Foam2.png assets/pw/water/CREST-LICENSE.txt dist/BW-PW/runtime/share/pw/water/
+          test "$(git hash-object dist/BW-PW/runtime/share/pw/water/Foam2.png)" = 452ab8aea03eae7852f114ec5ce5da9c3b439e82
+          printf '{"build":%s,"commit":"%s"}\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > dist/BW-PW/build-info.json
+          python3 -m py_compile pw-linux/pw_manager.py
+          python3 pw-linux/test_manager.py
+          bash -n dist/BW-PW/play.sh dist/BW-PW/install-desktop.sh
+          chmod +x dist/BW-PW/play.sh
+          mkdir -p dist/BW-PW/texture-overrides/{meshes,terrain}
+          dist/BW-PW/runtime/bin/openblack --help
+          ldd dist/BW-PW/runtime/bin/openblack | tee dist/BW-PW/runtime-dependencies.txt
+          if grep -q 'not found' dist/BW-PW/runtime-dependencies.txt; then exit 1; fi
+          tar -C dist -czf dist/BW-PW-linux-x86_64.tar.gz BW-PW
+          bash pw-linux/make-installer.sh dist/BW-PW-linux-x86_64.tar.gz dist/PW-Editor-linux-x86_64.run
+          (cd dist && sha256sum BW-PW-linux-x86_64.tar.gz PW-Editor-linux-x86_64.run > SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BW-PW-linux-x86_64
+          path: |
+            dist/BW-PW-linux-x86_64.tar.gz
+            dist/PW-Editor-linux-x86_64.run
+            dist/SHA256SUMS
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: PW-build-logs
+          path: vcpkg/buildtrees/*/*.log
+          if-no-files-found: ignore
+  publish:
+    needs: build
+    if: github.ref == 'refs/heads/ci-tests/pw1-3'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: BW-PW-linux-x86_64
+          path: dist
+      - name: Publish tested preview release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && sha256sum -c SHA256SUMS)
+          tag="pw-editor-preview-$GITHUB_RUN_ID"
+          gh release create "$tag" dist/BW-PW-linux-x86_64.tar.gz dist/PW-Editor-linux-x86_64.run dist/SHA256SUMS --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "PW Editor preview $GITHUB_RUN_ID" --notes "Native Linux preview. Automated build and tests passed; owner gameplay acceptance pending. Original game data not included."

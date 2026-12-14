@@ -9,7 +9,10 @@
 
 #pragma once
 
+#include <stdexcept>
+#include <type_traits>
 #include "3D/LandIslandInterface.h"
+#include "Resources/PWTextureOverrides.h"
 
 namespace openblack
 {
@@ -57,6 +60,24 @@ public:
 		throw std::runtime_error("Cannot get landscape before any are loaded");
 	}
 
+	// The editor can query layer availability before an island is loaded.
+	[[nodiscard]] unsigned PWLayerCount() const override { return 0; }
+	[[nodiscard]] const std::string& PWLandscapeName() const override
+	{
+		static const std::string empty;
+		return empty;
+	}
+	[[nodiscard]] pw::Image PWLayerImage(unsigned, bool) const override
+	{
+		throw std::runtime_error("No landscape loaded");
+	}
+	[[nodiscard]] bool PWLayerReplaced(unsigned) const override { return false; }
+	bool PWChangeLayer(unsigned, const std::filesystem::path&, PWLayerAction, std::string& error) override
+	{
+		error = "Load a landscape before editing its terrain layers";
+		return false;
+	}
+
 	[[nodiscard]] const graphics::Texture2d& GetBump() const override
 	{
 		throw std::runtime_error("Cannot get landscape before any are loaded");
@@ -91,4 +112,5 @@ public:
 
 	uint8_t GetNoise(glm::u8vec2) override { throw std::runtime_error("Cannot get landscape before any are loaded"); }
 };
+static_assert(!std::is_abstract_v<UnloadedIsland>, "Unloaded island must implement the landscape interface");
 } // namespace openblack

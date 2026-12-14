@@ -8,12 +8,17 @@
         },
         {
             "name": "sdl3",
-            "features": [ "vulkan" ],
+            "features": [
+                "vulkan"
+            ],
             "platform": "linux | android"
         },
         {
             "name": "imgui",
-            "features": [ "sdl3-binding", "sdlgpu3-binding" ]
+            "features": [
+                "sdl3-binding",
+                "sdlgpu3-binding"
+            ]
         },
         "spdlog",
         "glm",
@@ -28,6 +33,7 @@
         "drlibs",
         "bullet3",
         "minizip",
-        "gtest"
+        "gtest",
+        "meshoptimizer"
     ]
 }

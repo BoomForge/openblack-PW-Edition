@@ -14,6 +14,7 @@
 #include <array>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 #include <glm/vec2.hpp>
@@ -141,6 +142,9 @@ enum class Filter : uint8_t
 {
 	Nearest,
 	Linear,
+	LinearMipmap,
+	LinearDataMipmap,
+	TerrainMipmap,
 };
 
 enum class Wrapping : uint8_t
@@ -158,6 +162,13 @@ struct Texture2d
 	const glm::u16vec2 resolution;
 	const uint16_t numLayers;
 	const TextureFormat format;
+	// Keep the original GPU resource alive while a replacement is in use.
+	std::optional<uint32_t> pwPackId {};
+	std::string pwRawSource {};
+	std::shared_ptr<Texture2d> pwReplacement {};
+	std::shared_ptr<Texture2d> pwMaterial {};
+	unsigned pwAuthoredMaterialMaps {};
+	[[nodiscard]] const Texture2d& Active() const noexcept { return pwReplacement ? *pwReplacement : *this; }
 };
 
 using Texture2dUniquePtr = std::unique_ptr<Texture2d, std::function<void(Texture2d*)>>;

@@ -15,8 +15,12 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <cmath>
 
 #include <algorithm>
+#include <cmath>
+#include <chrono>
+#include <cstring>
 #include <array>
 #include <limits>
 #include <new>
@@ -30,6 +34,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <spdlog/spdlog.h>
 
+#include "3D/AllMeshes.h"
 #include "3D/L3DMesh.h"
 #include "3D/L3DSubMesh.h"
 #include "3D/LandBlock.h"
@@ -39,6 +44,7 @@
 #include "Camera/Camera.h"
 #include "Debug/DebugGuiInterface.h"
 #include "ECS/Components/Sprite.h"
+#include "ECS/Components/Hand.h"
 #include "ECS/Components/Transform.h"
 #include "ECS/Registry.h"
 #include "ECS/Systems/RenderingSystemInterface.h"
@@ -51,6 +57,16 @@
 #include "Resources/ResourcesInterface.h"
 #include "Texture2d.h"
 #include "VertexBuffer.h"
+#include "Resources/PWAutoLOD.h"
+#include "Resources/PWObjImport.h"
+#include "Resources/PWTextureOverrides.h"
+#include <fstream>
+#include "Resources/PWMipChain.h"
+#include "Resources/PWShadowPolicy.h"
+#include "EngineConfig.h"
+#include "generated/shaders/post.slang.spv.h"
+#include "generated/shaders/finalaa.slang.spv.h"
+#include "generated/shaders/rain.slang.spv.h"
 #include "generated/shaders/footprint.slang.spv.h"
 #include "generated/shaders/line.slang.spv.h"
 #include "generated/shaders/object.slang.spv.h"
@@ -346,6 +362,7 @@ void RendererSdl3Gpu::Pipelines::Release(SDL_GPUDevice* device) noexcept
 	release(sprites);
 	release(footprints);
 	release(lines);
+    release(rain);
 	for (auto& pipeline : objects)
 	{
 		release(pipeline);
@@ -415,6 +432,8 @@ std::unique_ptr<RendererInterface> RendererSdl3Gpu::Create(bool vsync) noexcept
 	                            k_LineVertexInputStateByVertex, depthFormat, false, SDL_GPU_CULLMODE_NONE, true,
 	                            AdditiveBlend::Disabled, SDL_GPU_PRIMITIVETYPE_LINELIST),
 	};
+	main.rain=CreatePipeline(gpuDevice.get(),mainColorFormat,k_RainVertexShaderCreateInfo,k_RainFragmentShaderCreateInfo,
+        k_RainVertexInputStateByVertex,depthFormat,true,SDL_GPU_CULLMODE_NONE,false,AdditiveBlend::ColorAndAlpha);
 	auto& reflection = pipelines[static_cast<size_t>(RenderPass::Reflection)];
 	reflection.sky = CreatePipeline(gpuDevice.get(), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, k_SkyVertexShaderCreateInfo,
 	                                k_SkyFragmentShaderCreateInfo, k_SkyVertexInputStateByVertex, depthFormat);
@@ -497,6 +516,60 @@ std::unique_ptr<RendererInterface> RendererSdl3Gpu::Create(bool vsync) noexcept
 	{
 		return nullptr;
 	}
+	renderer->_postPipeline=CreatePipeline(renderer->_gpuDevice.get(),mainColorFormat,k_PostVertexShaderCreateInfo,
+	    k_PostFragmentShaderCreateInfo,k_PostVertexInputStateByVertex);
+	if(!renderer->_postPipeline) SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"PW post-processing unavailable; using direct rendering");
+    renderer->_finalAAPipeline=CreatePipeline(renderer->_gpuDevice.get(),mainColorFormat,k_FinalaaVertexShaderCreateInfo,
+        k_FinalaaFragmentShaderCreateInfo,k_FinalaaVertexInputStateByVertex);
+    if(!renderer->_finalAAPipeline) SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"PW final AA unavailable; using legacy FXAA");
+
+	{
+		auto* device=renderer->_gpuDevice.get();
+		constexpr auto format=SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+		if(SDL_GPUTextureSupportsFormat(device,format,SDL_GPU_TEXTURETYPE_2D,SDL_GPU_TEXTUREUSAGE_COLOR_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER))
+		{
+			auto& hdr=renderer->_hdrPipelines;
+			hdr = {
+	    .sky = CreatePipeline(device, format, k_SkyVertexShaderCreateInfo, k_SkyFragmentShaderCreateInfo,
+	                          k_SkyVertexInputStateByVertex, depthFormat),
+	    .water = CreatePipeline(device, format, k_WaterVertexShaderCreateInfo,
+	                            k_WaterFragmentShaderCreateInfo, k_WaterVertexInputStateByVertex, depthFormat),
+	    .terrain =
+	        CreatePipeline(device, format, k_TerrainVertexShaderCreateInfo, k_TerrainFragmentShaderCreateInfo,
+	                       k_TerrainVertexInputStateByVertex, depthFormat, true, SDL_GPU_CULLMODE_BACK),
+	    .sprites = CreatePipeline(device, format, k_SpriteVertexShaderCreateInfo,
+	                              k_SpriteFragmentShaderCreateInfo, k_SpriteVertexInputStateByVertex, depthFormat, true,
+	                              SDL_GPU_CULLMODE_NONE, false, AdditiveBlend::ColorAndAlpha),
+	    .lines = CreatePipeline(device, format, k_LineVertexShaderCreateInfo, k_LineFragmentShaderCreateInfo,
+	                            k_LineVertexInputStateByVertex, depthFormat, false, SDL_GPU_CULLMODE_NONE, true,
+	                            AdditiveBlend::Disabled, SDL_GPU_PRIMITIVETYPE_LINELIST),
+	};
+			hdr.rain=CreatePipeline(device,format,k_RainVertexShaderCreateInfo,k_RainFragmentShaderCreateInfo,
+                k_RainVertexInputStateByVertex,depthFormat,true,SDL_GPU_CULLMODE_NONE,false,AdditiveBlend::ColorAndAlpha);
+            bool meshPipelinesValid=true;
+					for (size_t blend = 0; blend < 3; ++blend)
+		{
+			for (size_t depthWrite = 0; depthWrite < 2; ++depthWrite)
+			{
+				auto*& pipeline = hdr.objects.at(blend * 2 + depthWrite);
+				pipeline =
+				    CreatePipeline(device, format, k_ObjectVertexShaderCreateInfo, k_ObjectFragmentShaderCreateInfo,
+				                   k_ObjectVertexInputStateByVertex, depthFormat, blend != 0, SDL_GPU_CULLMODE_NONE,
+				                   depthWrite != 0, blend == 2 ? AdditiveBlend::Color : AdditiveBlend::Disabled);
+				meshPipelinesValid &= pipeline != nullptr;
+				auto*& treePipeline = hdr.vegetation.at(blend * 2 + depthWrite);
+				treePipeline = CreatePipeline(device, format, k_VegetationVertexShaderCreateInfo,
+				                              k_VegetationFragmentShaderCreateInfo, k_VegetationVertexInputStateByVertex,
+				                              depthFormat, blend != 0, SDL_GPU_CULLMODE_NONE, depthWrite != 0,
+				                              blend == 2 ? AdditiveBlend::Color : AdditiveBlend::Disabled);
+				meshPipelinesValid &= treePipeline != nullptr;
+			}
+		}
+			renderer->_hdrAvailable=meshPipelinesValid&&hdr.sky&&hdr.water&&hdr.terrain&&hdr.sprites&&hdr.lines;
+			if(!renderer->_hdrAvailable) hdr.Release(device);
+		}
+		if(!renderer->_hdrAvailable) SPDLOG_LOGGER_INFO(spdlog::get("graphics"),"PW HDR target unavailable; using SDR scene target");
+	}
 	return renderer;
 }
 
@@ -509,6 +582,13 @@ RendererSdl3Gpu::RendererSdl3Gpu(std::unique_ptr<SDL_GPUDevice, SdlGpuDeleter>&&
 
 RendererSdl3Gpu::~RendererSdl3Gpu() noexcept
 {
+	_postScene.reset();
+    _finalAAScene.reset();
+    if(_finalAAPipeline) SDL_ReleaseGPUGraphicsPipeline(_gpuDevice.get(),_finalAAPipeline);
+	_shadowColor.reset();
+	if(_shadowDepth) SDL_ReleaseGPUTexture(_gpuDevice.get(),_shadowDepth);
+	_hdrPipelines.Release(_gpuDevice.get());
+	if(_postPipeline) SDL_ReleaseGPUGraphicsPipeline(_gpuDevice.get(),_postPipeline);
 	for (auto* fence : _pendingUploads)
 	{
 		SDL_ReleaseGPUFence(_gpuDevice.get(), fence);
@@ -533,10 +613,13 @@ bool RendererSdl3Gpu::ResizeDepthStencil(glm::uvec2 resolution) noexcept
 	{
 		return true;
 	}
-	const SDL_GPUTextureCreateInfo info {
+	const auto format=GetSupportedDepthStencilFormat(_gpuDevice.get(),TextureFormat::Depth24Stencil8);
+	const auto sampledUsage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+	const bool sampleable=SDL_GPUTextureSupportsFormat(_gpuDevice.get(),format,SDL_GPU_TEXTURETYPE_2D,sampledUsage);
+	SDL_GPUTextureCreateInfo info {
 	    .type = SDL_GPU_TEXTURETYPE_2D,
-	    .format = GetSupportedDepthStencilFormat(_gpuDevice.get(), TextureFormat::Depth24Stencil8),
-	    .usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
+	    .format = format,
+	    .usage = sampleable ? sampledUsage : SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET,
 	    .width = resolution.x,
 	    .height = resolution.y,
 	    .layer_count_or_depth = 1,
@@ -544,6 +627,13 @@ bool RendererSdl3Gpu::ResizeDepthStencil(glm::uvec2 resolution) noexcept
 	    .sample_count = SDL_GPU_SAMPLECOUNT_1,
 	};
 	auto* texture = SDL_CreateGPUTexture(_gpuDevice.get(), &info);
+	bool sampled=sampleable;
+	if(!texture && sampleable)
+	{
+		info.usage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+		texture=SDL_CreateGPUTexture(_gpuDevice.get(),&info);
+		sampled=false;
+	}
 	if (texture == nullptr)
 	{
 		SPDLOG_LOGGER_ERROR(spdlog::get("graphics"), "Failed to create main depth/stencil target: {}", SDL_GetError());
@@ -555,12 +645,264 @@ bool RendererSdl3Gpu::ResizeDepthStencil(glm::uvec2 resolution) noexcept
 		SDL_ReleaseGPUTexture(_gpuDevice.get(), _depthStencil);
 	}
 	_depthStencil = texture;
+	_depthSampleable=sampled;
 	_depthStencilResolution = resolution;
 	return true;
 }
 
+bool RendererSdl3Gpu::PrepareShadowTarget(unsigned size,TextureFormat colorFormat) noexcept
+{
+	if(_shadowColor&&_shadowDepth&&_shadowColor->resolution.x==size&&_shadowColor->colorFormat==colorFormat) return true;
+	_shadowColor.reset();
+	if(_shadowDepth) {SDL_ReleaseGPUTexture(_gpuDevice.get(),_shadowDepth);_shadowDepth=nullptr;}
+	if(!size) return false;
+	const auto depthFormat=GetSupportedDepthStencilFormat(_gpuDevice.get(),TextureFormat::Depth24Stencil8);
+	const auto usage=SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET|SDL_GPU_TEXTUREUSAGE_SAMPLER;
+	if(!SDL_GPUTextureSupportsFormat(_gpuDevice.get(),depthFormat,SDL_GPU_TEXTURETYPE_2D,usage)) return false;
+	const SDL_GPUTextureCreateInfo info{
+	    .type=SDL_GPU_TEXTURETYPE_2D,.format=depthFormat,.usage=usage,
+	    .width=size,.height=size,.layer_count_or_depth=1,.num_levels=1,.sample_count=SDL_GPU_SAMPLECOUNT_1
+	};
+	_shadowDepth=SDL_CreateGPUTexture(_gpuDevice.get(),&info);
+	if(!_shadowDepth) return false;
+	SDL_SetGPUTextureName(_gpuDevice.get(),_shadowDepth,"PW directional shadow depth");
+	// Reuse the existing opaque/alpha-tested scene pipelines for the first pass.
+	_shadowColor=CreateFrameBuffer("PW shadow scratch color",glm::u16vec2(size,size),colorFormat,std::nullopt);
+	if(!_shadowColor)
+	{
+		SDL_ReleaseGPUTexture(_gpuDevice.get(),_shadowDepth);_shadowDepth=nullptr;
+		return false;
+	}
+	return true;
+}
+
+void RendererSdl3Gpu::PrepareFoamTexture() noexcept
+{
+    auto& cfg=Locator::config::value();
+    if(!cfg.pwShoreFoam||!cfg.pwFoamTextured||cfg.pwOriginalComparison)return;
+    if(_pwFoamAttempted&&_pwFoamReload==cfg.pwFoamReload&&_pwFoamOverride==cfg.pwFoamUseOverride)return;
+    _pwFoamAttempted=true;_pwFoamReload=cfg.pwFoamReload;_pwFoamOverride=cfg.pwFoamUseOverride;
+    try {
+        const auto root=pw::Root();
+        const auto custom=root.empty()?std::filesystem::path{}:root/"water"/"foam.png";
+        const char* env=std::getenv("PW_FOAM_DEFAULT");
+        const auto bundled=env&&*env?std::filesystem::path(env):std::filesystem::path("../share/pw/water/Foam2.png");
+        std::string error,customError;
+        auto load=[&](const std::filesystem::path& path){
+            pw::Image im;
+            if(!pw::ReadPNG(path,im,error,2048)||im.width!=im.height){if(error.empty())error="Missing or non-square PNG";return false;}
+            // Data mipmaps preserve mask intensity rather than treating it as sRGB colour.
+            auto candidate=CreateTexture2d("PW foam mask",im.rgba,glm::u16vec2(im.width,im.height),1,
+                TextureFormat::RGBA8,Wrapping::Repeat,Filter::LinearDataMipmap);
+            if(!candidate){error="GPU upload failed";return false;}
+            _pwFoamTexture=std::move(candidate);
+            return true;
+        };
+        if(cfg.pwFoamUseOverride&&!custom.empty()&&std::filesystem::exists(custom)){
+            if(load(custom)){cfg.pwFoamTextureStatus="Custom foam.png loaded";return;}
+            customError=error;
+        }
+        if(load(bundled)){
+            cfg.pwFoamTextureStatus=customError.empty()?"Crest Foam2 loaded (MIT)":("Custom rejected: "+customError+"; using Crest");
+            return;
+        }
+        _pwFoamTexture.reset();cfg.pwFoamTextureStatus="Foam texture unavailable; procedural fallback";
+    }catch(const std::exception& e){_pwFoamTexture.reset();cfg.pwFoamTextureStatus=e.what();}
+}
+
+float RendererSdl3Gpu::WeatherLight() const noexcept
+{
+    return _pwWeather.active?1.0f-0.55f*_pwWeather.sample.darkness:1.0f;
+}
+float RendererSdl3Gpu::WeatherWetness() const noexcept
+{
+    const auto& cfg=Locator::config::value();
+    return _pwWeather.active&&cfg.pwWetSurfaces?_pwStorm.wetness*cfg.pwWetnessStrength:0.0f;
+}
+void RendererSdl3Gpu::UpdateWeather() noexcept
+{
+    auto& cfg=Locator::config::value();
+    const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float dt=_pwWeatherLastTime>0?float(std::clamp(now-_pwWeatherLastTime,0.0,0.25)):0.0f;
+    _pwWeatherLastTime=now;
+    const bool enabled=cfg.pwWeatherEnabled&&!cfg.pwOriginalComparison;
+    if(enabled&&!_pwCloudAttempted){
+        _pwCloudAttempted=true;
+        try {
+            auto pixels=pw::BuildCloudNoise();
+            _pwCloudNoise=CreateTexture2d("PW periodic cloud noise",pixels,{256,256},1,
+                TextureFormat::RGBA8,Wrapping::Repeat,Filter::LinearDataMipmap);
+        }catch(const std::exception& e){
+            SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"PW cloud texture unavailable: {}",e.what());
+        }
+    }
+    _pwWeather.Update(dt,enabled,cfg.pwWeatherAutomatic,cfg.pwWeatherPreset,uint32_t(cfg.pwWeatherSeed),
+        cfg.pwWeatherTransition,cfg.pwWeatherInterval);
+    if(cfg.pwWeatherApplyNow!=_pwWeatherApplyNow){_pwWeatherApplyNow=cfg.pwWeatherApplyNow;_pwWeather.Advance(cfg.pwWeatherTransition);}
+    const float angle=cfg.pwWeatherWindAngle*0.0174532925f;
+    if(enabled){
+        const float rate=dt*cfg.pwCloudSpeed*(0.0015f+0.007f*_pwWeather.sample.wind);
+        _pwCloudOffset+=glm::vec2(std::cos(angle),std::sin(angle))*rate;
+        _pwCloudOffset=glm::vec2(_pwCloudOffset.x-std::floor(_pwCloudOffset.x),_pwCloudOffset.y-std::floor(_pwCloudOffset.y));
+    }
+    const bool test=cfg.pwTestLightning!=_pwTestLightning;
+    _pwTestLightning=cfg.pwTestLightning;
+    const bool thunder=_pwStorm.Update(dt,enabled,_pwWeather.sample.rain,_pwWeather.sample.rain*_pwWeather.sample.wind,
+        cfg.pwLightning,uint32_t(cfg.pwWeatherSeed),test);
+    if(thunder&&cfg.pwThunder)++cfg.pwThunderEvent;
+    cfg.pwSurfaceWetness=WeatherWetness();
+    cfg.pwWeatherCurrentTarget=_pwWeather.target;
+    cfg.pwWeatherCoverage=_pwWeather.sample.coverage;cfg.pwWeatherWind=_pwWeather.sample.wind;cfg.pwWeatherRain=_pwWeather.sample.rain;
+    cfg.pwWeatherCloudReady=bool(_pwCloudNoise);
+}
+
+void RendererSdl3Gpu::UpdateRain(const DrawSceneDesc& desc) noexcept
+{
+    auto& cfg=Locator::config::value();
+    const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float dt=_pwRainLastTime>0?float(std::clamp(now-_pwRainLastTime,0.0,0.25)):0.0f;
+    _pwRainLastTime=now;
+    const float amount=_pwWeather.active?_pwWeather.sample.rain:0;
+    cfg.pwRainStreakCount=cfg.pwRainSplashCount=0;
+    if(amount<0.002f||!desc.camera||!desc.drawIsland||!Locator::terrainSystem::has_value()){
+        _pwSplashes={};_pwSplashAccumulator=0;return;
+    }
+    _pwRainClock=std::fmod(_pwRainClock+dt,4096.0);
+    cfg.pwRainStreakCount=cfg.pwRainStreaks?pw::RainStreakCount(amount,cfg.pwRainDensity):0;
+    const auto& island=Locator::terrainSystem::value();
+    const auto rev=island.PWVegetationRevision();
+    if(rev!=_pwRainIslandRevision){_pwRainIslandRevision=rev;_pwSplashes={};_pwSplashAccumulator=0;}
+    for(auto& s:_pwSplashes)s.age+=dt;
+    if(!cfg.pwRainSplashes){_pwSplashes={};_pwSplashAccumulator=0;return;}
+    const auto& cam=*desc.camera;
+    const auto eye=cam.GetOrigin(Camera::Interpolation::Current);
+    const auto center=cam.GetFocus(Camera::Interpolation::Current);
+    const glm::vec2 focus(center.x,center.z);
+    const auto viewProjection=cam.GetProjectionMatrix()*cam.GetViewMatrix(Camera::Interpolation::Current);
+    const float radius=std::clamp(cfg.pwSplashRadius,15.0f,90.0f);
+    _pwSplashAccumulator=std::min(12.0f,_pwSplashAccumulator+dt*180.0f*amount*std::clamp(cfg.pwSplashDensity,0.0f,1.0f));
+    const unsigned attempts=unsigned(_pwSplashAccumulator);
+    _pwSplashAccumulator-=attempts;
+    if(attempts){
+        // Only look for blocks when a spawn is due. Sample their exact rendered triangles.
+        const float blockSize=LandIslandInterface::k_CellSize*LandIslandInterface::k_CellCount;
+        std::array<const LandBlock*,16> near{};unsigned count=0;
+        for(const auto& b:island.GetBlocks()){
+            const auto map=b.GetMapPosition();
+            const auto q=glm::clamp(focus,map,map+glm::vec2(blockSize));
+            const auto delta=q-focus;
+            if(glm::dot(delta,delta)<radius*radius&&count<near.size())near[count++]=&b;
+        }
+        for(unsigned j=0;j<attempts&&count;++j){
+            auto free=std::find_if(_pwSplashes.begin(),_pwSplashes.end(),[](const auto& v){return v.age>=v.lifetime;});
+            if(free==_pwSplashes.end())break;
+            // Retry only a bounded number of random candidates; never simulate all drops.
+            for(unsigned retry=0;retry<10;++retry){
+                const uint32_t seed=pw::WeatherHash(++_pwSplashSeed);
+                const float angle=pw::WeatherRandom(seed+1)*6.2831853f;
+                const float distance=radius*std::sqrt(pw::WeatherRandom(seed+2));
+                const glm::vec2 at=focus+glm::vec2(std::cos(angle),std::sin(angle))*distance;
+                const LandBlock* block=nullptr;
+                for(unsigned k=0;k<count;++k){
+                    const auto map=near[k]->GetMapPosition();
+                    if(at.x>=map.x&&at.y>=map.y&&at.x<map.x+blockSize&&at.y<map.y+blockSize){block=near[k];break;}
+                }
+                if(!block)continue;
+                const auto local=at-block->GetMapPosition();
+                bool placed=false;
+                for(const auto& tri:block->PWVegetationTriangles()){
+                    if(!tri.dry)continue;
+                    const glm::vec2 a(tri.positions[0].x,tri.positions[0].z),b(tri.positions[1].x,tri.positions[1].z),c(tri.positions[2].x,tri.positions[2].z);
+                    const auto ab=b-a,ac=c-a,q=local-a;
+                    const float det=ab.x*ac.y-ab.y*ac.x;
+                    if(std::abs(det)<0.001f)continue;
+                    const float u=(q.x*ac.y-q.y*ac.x)/det,v=(ab.x*q.y-ab.y*q.x)/det;
+                    if(u<0||v<0||u+v>1)continue;
+                    auto normal=glm::normalize(glm::cross(tri.positions[1]-tri.positions[0],tri.positions[2]-tri.positions[0]));
+                    if(normal.y<0)normal=-normal;if(normal.y<0.60f)break;
+                    const float y=tri.positions[0].y*(1-u-v)+tri.positions[1].y*u+tri.positions[2].y*v;
+                    const glm::vec3 pos(at.x,y,at.y);
+                    const auto clip=viewProjection*glm::vec4(pos,1);
+                    if(clip.w<=0||std::abs(clip.x)>clip.w||std::abs(clip.y)>clip.w)break;
+                    const float size=std::clamp(glm::length(pos-eye)*0.010f,0.55f,1.35f)*(0.8f+0.4f*pw::WeatherRandom(seed+4));
+                    *free={pos+normal*0.22f,normal,0,0.42f+0.28f*pw::WeatherRandom(seed+3),size};
+                    placed=true;break;
+                }
+                if(placed)break;
+            }
+        }
+    }
+    for(const auto& s:_pwSplashes)if(s.age<s.lifetime)++cfg.pwRainSplashCount;
+}
+void RendererSdl3Gpu::DrawRain(SDL_GPUCommandBuffer* commandBuffer,SDL_GPURenderPass* pass,SDL_GPUGraphicsPipeline* pipeline,const Camera& cam) const
+{
+    if(!pipeline||!_pwWeather.active||_pwWeather.sample.rain<0.002f)return;
+    const auto& cfg=Locator::config::value();
+    const auto view=cam.GetViewMatrix(Camera::Interpolation::Current);
+    const auto projection=cam.GetProjectionMatrix();
+    const auto inverse=glm::inverse(view);
+    struct RainData {
+        glm::mat4 viewProjection;
+        glm::vec4 right,up,mode;
+        std::array<glm::vec4,96> centers,attributes;
+    } data{};
+    data.viewProjection=projection*view;data.right=inverse[0];data.up=inverse[1];
+    const float day=Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType()*0.5f:1;
+    const float amount=_pwWeather.sample.rain;
+    const float angle=cfg.pwWeatherWindAngle*0.0174532925f;
+    const glm::vec3 wind(std::cos(angle),0,std::sin(angle));
+    const auto eye=cam.GetOrigin(Camera::Interpolation::Current);
+    const auto focus=cam.GetFocus(Camera::Interpolation::Current);
+    // Fixed world cells are seeded by their coordinates, not the screen or camera.
+    const auto anchor=glm::mix(eye,focus,0.32f);
+    const glm::ivec3 cell(glm::floor(anchor/pw::kRainChunk));
+    unsigned count=0;
+    if(cfg.pwRainStreaks){
+        data.mode={0,0,day,0};
+        data.up={glm::normalize(glm::vec3(0,1,0)-wind*_pwWeather.sample.wind*0.22f),0};
+        const float density=std::clamp(amount*cfg.pwRainDensity,0.0f,2.0f);
+        const unsigned candidates=density>1.0f?pw::kRainMaxPerChunk:pw::kRainBasePerChunk;
+        auto flush=[&](){if(count){SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));DrawGeometry(pass,pipeline,*_spriteQuad,count);count=0;}};
+        for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z){
+            const auto c=cell+glm::ivec3(x,y,z);
+            const uint32_t seed=pw::RainChunkSeed(c.x,c.y,c.z,uint32_t(cfg.pwWeatherSeed));
+            for(unsigned k=0;k<candidates;++k){
+                const uint32_t id=pw::WeatherHash(seed+k*31337u);
+                const float chance=pw::RainCandidateChance(k,density);
+                if(chance<=0||pw::WeatherRandom(id)>chance)continue;
+                const float speed=0.8f+0.45f*pw::WeatherRandom(id+1);
+                const double phase=_pwRainClock*speed+pw::WeatherRandom(id+2);
+                const float cycle=float(phase-std::floor(phase));
+                const glm::vec3 local(pw::WeatherRandom(id+3),1-cycle,pw::WeatherRandom(id+4));
+                const auto pos=(glm::vec3(c)+local)*pw::kRainChunk+wind*(cycle*3.0f*_pwWeather.sample.wind);
+                const float d=glm::length(pos-eye);
+                const float fade=std::clamp((d-5.0f)/8.0f,0.0f,1.0f)*std::clamp((85-d)/15.0f,0.0f,1.0f)*std::min(1.0f,std::min(cycle,1-cycle)*16);
+                if(fade<0.01f)continue;
+                const auto clip=data.viewProjection*glm::vec4(pos,1);
+                if(clip.w<=0||std::abs(clip.x)>clip.w*1.2f||std::abs(clip.y)>clip.w*1.2f)continue;
+                data.centers[count]={pos,0.035f+0.018f*pw::WeatherRandom(id+5)};
+                data.attributes[count]={0.48f+0.40f*pw::WeatherRandom(id+6),(0.22f+0.18f*pw::WeatherRandom(id+7))*fade*amount,0,0};
+                if(++count==pw::kRainBatch)flush();
+            }
+        }
+        flush();
+    }
+    count=0;data.mode={1,0,day,0};
+    if(cfg.pwRainSplashes)for(const auto& s:_pwSplashes){
+        if(s.age>=s.lifetime)continue;
+        const float t=s.age/s.lifetime;
+        const float opacity=std::min(1.0f,t*12.0f)*(1-t)*std::max(0.5f,amount)*1.25f;
+        data.centers[count]={s.position,s.size*(0.65f+0.65f*t)};
+        data.attributes[count]={s.normal.x,s.normal.z,t,opacity};++count;
+    }
+    if(count){SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));DrawGeometry(pass,pipeline,*_spriteQuad,count);}
+}
+
 void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 {
+    UpdateWeather();
+    UpdateRain(drawDesc);
+    if(drawDesc.drawWater)PrepareFoamTexture();
 	auto& profiler = Locator::profiler::value();
 
 	SDL_GPUCommandBuffer* cmdBufferMain = SDL_AcquireGPUCommandBuffer(_gpuDevice.get());
@@ -594,7 +936,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	}
 	if ((drawDesc.drawEntities || drawDesc.drawIsland || drawDesc.drawVegetation || drawDesc.drawBoundingBoxes ||
 	     drawDesc.drawFootpaths || drawDesc.drawStreams) &&
-	    !UploadSceneMatrices(cmdBufferMain))
+	    !UploadSceneMatrices(cmdBufferMain,drawDesc))
 	{
 		SDL_SubmitGPUCommandBuffer(cmdBufferMain);
 		return;
@@ -632,7 +974,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 			SDL_BindGPUVertexStorageBuffers(pass, 0, &_sceneMatrices, 1);
 		}
 		const auto drawFootprints = [&](entt::id_type meshId, const auto& instances, uint32_t matrixOffset) {
-			if (!meshes.Contains(meshId) || instances.count == 0)
+			if ((drawDesc.hideHand&&meshId==openblack::ecs::components::Hand::k_MeshId)||!meshes.Contains(meshId) || instances.count == 0)
 			{
 				return;
 			}
@@ -722,13 +1064,143 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		}
 	}
 	const bool capture = _screenshotPath.has_value();
+	auto* output=capture?screenshotTexture.get():swapchainTexture;
+	const auto config=PWRenderConfig(Locator::config::value());
+	const float ao=_depthSampleable?std::clamp(config.pwContactAO,0.0f,1.0f):0.0f;
+	const float dof=_depthSampleable?std::clamp(config.pwDistanceDOF,0.0f,1.0f):0.0f;
+	const float haze=_depthSampleable?std::clamp(config.pwHaze,0.0f,1.0f):0.0f;
+    const float lowFog=_depthSampleable&&_pwWeather.active?std::clamp(config.pwFogDensity*_pwWeather.sample.fog,0.0f,1.0f):0.0f;
+    const float cloudShadow=_depthSampleable&&_pwWeather.active&&config.pwCloudShadows&&_pwCloudNoise?config.pwCloudShadowStrength*config.pwCloudOpacity:0.0f;
+    const float lightning=_pwWeather.active&&config.pwLightning?_pwStorm.flash*config.pwLightningStrength:0.0f;
+	const float grade=std::clamp(config.pwColorGrade,0.0f,1.0f);
+	const float glow=std::clamp(config.pwGlow,0.0f,1.0f);
+	const float contrast=std::clamp(config.pwContrast,-1.0f,1.0f);
+	const float sky=Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f;
+	const unsigned shadowSize=pw::ShadowMapSize(config.pwShadowQuality);
+	float shadowStrength=std::clamp(config.pwShadowStrength,0.0f,1.0f)*pw::ShadowDayStrength(sky)*WeatherLight();
+	glm::mat4 lightViewProjection(1.0f);
+	float shadowBias=0.0f, shadowGradientLimit=0.0f, shadowFallbackBias=0.0f, shadowTransition=0.0f;
+	bool shadowReady=false;
+	bool hdr=config.pwHDR&&_hdrAvailable;
+	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||lowFog>0.001f||cloudShadow>0.001f||lightning>0.001f||dof>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||std::abs(config.pwSaturation)>0.001f||std::abs(config.pwTemperature)>0.001f||config.pwVignette>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
+	const auto sdrFormat=fromSdl(SDL_GetGPUSwapchainTextureFormat(_gpuDevice.get(),reinterpret_cast<SDL_Window*>(window.GetHandle())));
+	const auto sceneFormat=hdr?TextureFormat::RGBA16F:sdrFormat;
+	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution||_postScene->colorFormat!=sceneFormat))
+	{
+		_postScene=CreateFrameBuffer("PW scene color",glm::u16vec2(resolution),sceneFormat,std::nullopt);
+		if(!_postScene&&hdr)
+		{
+			_hdrAvailable=false; hdr=false;
+			_postScene=CreateFrameBuffer("PW SDR scene color",glm::u16vec2(resolution),sdrFormat,std::nullopt);
+		}
+	}
+	if(post&&!_postScene) post=false;
+	hdr=hdr&&post;
+	if(!post) _postScene.reset();
+    bool finalAA=post&&config.pwPostAA&&config.pwFinalSceneAA&&_finalAAPipeline;
+    if(finalAA&&(!_finalAAScene||glm::uvec2(_finalAAScene->resolution)!=resolution||_finalAAScene->colorFormat!=sdrFormat))
+        _finalAAScene=CreateFrameBuffer("PW final AA input",glm::u16vec2(resolution),sdrFormat,std::nullopt);
+    finalAA=finalAA&&bool(_finalAAScene);
+    if(!finalAA)_finalAAScene.reset();
+    Locator::config::value().pwAAActiveMode=!config.pwPostAA?0:(!post?3:(finalAA?2:1));
+	if(post&&_depthSampleable&&shadowSize&&shadowStrength>0.001f&&mainDesc.drawIsland&&PrepareShadowTarget(shadowSize,sdrFormat))
+	{
+		const float radius=std::clamp(config.pwShadowRange,80.0f,480.0f);
+		const float distance=radius+400.0f, nearPlane=1.0f, farPlane=distance*2.0f;
+		const glm::vec3 sun=glm::normalize(glm::vec3(-0.55f,0.65f,-0.38f));
+		const auto forward=-sun;
+		const auto right=glm::normalize(glm::cross(glm::vec3(0,1,0),forward));
+		const auto up=glm::cross(forward,right);
+		auto center=drawDesc.camera->GetFocus(Camera::Interpolation::Current);
+		// Stabilize the light camera against tiny camera movements.
+		const float texel=2.0f*radius/float(shadowSize);
+		auto snap=[&](const glm::vec3& axis) {
+			const float v=glm::dot(center,axis);
+			center+=axis*(std::round(v/texel)*texel-v);
+		};
+		snap(right);snap(up);
+		Camera lightCamera;
+		lightCamera.SetOrigin(center+sun*distance).SetFocus(center).SetProjectionMatrix(
+		    glm::orthoLH_ZO(-radius,radius,-radius,radius,nearPlane,farPlane));
+		lightViewProjection=lightCamera.GetViewProjectionMatrix(Camera::Interpolation::Current);
+		shadowBias=pw::ShadowBias(radius,shadowSize,farPlane-nearPlane)*std::clamp(config.pwShadowBiasScale,0.5f,4.0f);
+		shadowGradientLimit=pw::ShadowGradientLimit(radius,farPlane-nearPlane);
+		shadowFallbackBias=pw::ShadowFallbackBias(radius,shadowSize,farPlane-nearPlane,config.pwShadowSoftness);
+		shadowTransition=pw::ShadowTransition(radius,shadowSize,farPlane-nearPlane);
+		DrawSceneDesc shadowDesc=mainDesc;
+		shadowDesc.camera=&lightCamera;
+		shadowDesc.viewId=RenderPass::Main;
+		shadowDesc.frameBuffer=nullptr;
+		shadowDesc.drawSky=false;shadowDesc.drawWater=false;shadowDesc.drawSprites=false;
+		shadowDesc.drawIsland=pw::TerrainShadowCaster(mainDesc.drawIsland,config.pwTerrainCastsShadows);
+		shadowDesc.drawBoundingBoxes=false;shadowDesc.drawFootpaths=false;shadowDesc.drawStreams=false;
+		shadowReady=DrawPass(shadowDesc,cmdBufferMain,toSdl(_shadowColor->colorAttachment),_shadowDepth,false,true);
+	}
+	if(!shadowReady) shadowStrength=0.0f;
+	if(!shadowSize) {
+		_shadowColor.reset();
+		if(_shadowDepth){SDL_ReleaseGPUTexture(_gpuDevice.get(),_shadowDepth);_shadowDepth=nullptr;}
+	}
 	{
 		auto section = profiler.BeginScoped(Profiler::Stage::MainPass);
-		if (!DrawPass(mainDesc, cmdBufferMain, capture ? screenshotTexture.get() : swapchainTexture, _depthStencil))
+		if (!DrawPass(mainDesc,cmdBufferMain,post?toSdl(_postScene->colorAttachment):output,_depthStencil,hdr))
 		{
 			SDL_SubmitGPUCommandBuffer(cmdBufferMain);
 			return;
 		}
+	}
+	if(post)
+	{
+		const SDL_GPUColorTargetInfo target{.texture=finalAA?toSdl(_finalAAScene->colorAttachment):output,.load_op=SDL_GPU_LOADOP_DONT_CARE,.store_op=SDL_GPU_STOREOP_STORE};
+		auto* pass=SDL_BeginGPURenderPass(cmdBufferMain,&target,1,nullptr);
+		if(!pass)
+		{
+			SPDLOG_LOGGER_ERROR(spdlog::get("graphics"),"PW post pass failed: {}",SDL_GetError());
+			SDL_SubmitGPUCommandBuffer(cmdBufferMain);
+			return;
+		}
+		const auto& cloudShadowTex=_pwCloudNoise?*_pwCloudNoise:*_whiteTexture;
+        const SDL_GPUTextureSamplerBinding bindings[4]={
+		    {toSdl(_postScene->colorAttachment),toSdl(_postScene->colorSampler)},
+		    {_depthSampleable?_depthStencil:toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)},
+		    {shadowReady?_shadowDepth:toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)},
+            {toSdl(cloudShadowTex.handle),toSdl(cloudShadowTex.samplerHandle)}
+		};
+		SDL_BindGPUFragmentSamplers(pass,0,bindings,4);
+		const auto& proj=drawDesc.camera->GetProjectionMatrix();
+		const auto inverseView=glm::inverse(drawDesc.camera->GetViewMatrix(Camera::Interpolation::Current));
+		const std::array<glm::vec4,22> settings{{
+		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA&&!finalAA?1.0f:0.0f,ao},
+		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
+		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
+		    {Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f,config.pwWideAO?1.0f:0.0f,hdr?1.0f:0.0f,std::clamp(config.pwExposure,-2.0f,2.0f)},
+		    {inverseView[0].y,inverseView[1].y,inverseView[2].y,inverseView[3].y},
+		    {proj[0][0],proj[1][1],config.pwCoastalAOProtection?1.0f:0.0f,mainDesc.drawWater?1.0f:0.0f},
+		    {shadowStrength,shadowReady?1.0f/float(shadowSize):0.0f,shadowBias,std::clamp(config.pwShadowSoftness,0.5f,3.0f)},
+		    {contrast,config.pwShadowQuality>=2?1.0f:0.0f,shadowGradientLimit,shadowFallbackBias},
+		    inverseView[0],inverseView[1],inverseView[2],inverseView[3],
+		    lightViewProjection[0],lightViewProjection[1],lightViewProjection[2],lightViewProjection[3],
+		    {shadowTransition,config.pwShadowDebug&&shadowReady?1.0f:0.0f,config.pwTerrainCastsShadows?1.0f:0.0f,config.pwShadowQuality>=3?1.0f:0.0f},
+		    {config.pwSaturation,config.pwTemperature,config.pwVignette,0.0f},
+		    {dof,std::clamp(config.pwDOFStart,50.0f,1500.0f),std::clamp(config.pwDOFRange,100.0f,2000.0f),0.0f},
+            {lowFog,std::clamp(config.pwFogHeight,5.0f,150.0f),0.0f,std::clamp(config.pwFogDistance,40.0f,600.0f)},
+            {cloudShadow,_pwWeather.sample.coverage,config.pwCloudAltitude,config.pwCloudScale},
+            {_pwCloudOffset.x,_pwCloudOffset.y,lightning,0}
+		}};
+		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
+		DrawGeometry(pass,_postPipeline,*_spriteQuad);
+		SDL_EndGPURenderPass(pass);
+        if(finalAA){
+            const SDL_GPUColorTargetInfo aaTarget{.texture=output,.load_op=SDL_GPU_LOADOP_DONT_CARE,.store_op=SDL_GPU_STOREOP_STORE};
+            auto* aaPass=SDL_BeginGPURenderPass(cmdBufferMain,&aaTarget,1,nullptr);
+            if(!aaPass){SPDLOG_LOGGER_ERROR(spdlog::get("graphics"),"PW final AA pass failed: {}",SDL_GetError());SDL_SubmitGPUCommandBuffer(cmdBufferMain);return;}
+            const SDL_GPUTextureSamplerBinding binding{toSdl(_finalAAScene->colorAttachment),toSdl(_finalAAScene->colorSampler)};
+            SDL_BindGPUFragmentSamplers(aaPass,0,&binding,1);
+            const glm::vec4 data{1.0f/resolution.x,1.0f/resolution.y,std::clamp(config.pwFinalAAStrength,0.0f,1.0f),config.pwAAEdgeDebug?1.0f:0.0f};
+            SDL_PushGPUFragmentUniformData(cmdBufferMain,0,&data,sizeof(data));
+            DrawGeometry(aaPass,_finalAAPipeline,*_spriteQuad);
+            SDL_EndGPURenderPass(aaPass);
+        }
 	}
 
 	if (!capture)
@@ -798,12 +1270,12 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 }
 
 bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* defaultTarget,
-                               SDL_GPUTexture* defaultDepthStencil) const noexcept
+                               SDL_GPUTexture* defaultDepthStencil, bool hdr, bool shadow) const noexcept
 {
 	auto& profiler = Locator::profiler::value();
 	const auto& camera = *desc.camera;
 	const auto& textures = Locator::resources::value().GetTextures();
-	const auto& pipelines = _pipelines.at(static_cast<size_t>(desc.viewId));
+	const auto& pipelines = hdr ? _hdrPipelines : _pipelines.at(static_cast<size_t>(desc.viewId));
 	const bool isReflection = desc.viewId == RenderPass::Reflection;
 	const auto* frameBuffer = desc.frameBuffer;
 	const SDL_GPUColorTargetInfo colorTarget = {
@@ -859,10 +1331,18 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			const auto diffuse = textures.Handle(ocean.GetDiffuseTexture());
 			const auto alpha = textures.Handle(ocean.GetAlphaTexture());
 			const auto& reflection = ocean.GetReflectionFramebuffer();
-			const std::array<SDL_GPUTextureSamplerBinding, 3> bindings {{
-			    {toSdl(diffuse->handle), toSdl(diffuse->samplerHandle)},
-			    {toSdl(alpha->handle), toSdl(alpha->samplerHandle)},
+            const auto config=PWRenderConfig(Locator::config::value());
+            const auto* island=desc.drawIsland&&Locator::terrainSystem::has_value()?&Locator::terrainSystem::value():nullptr;
+            const auto* shore=island&&config.pwShoreFoam?island->PWShoreField():nullptr;
+            const auto& shoreTexture=shore?*shore:*_whiteTexture;
+            const bool textured=shore&&config.pwFoamTextured&&bool(_pwFoamTexture);
+            const auto& foamTexture=textured?*_pwFoamTexture:*_whiteTexture;
+			const std::array<SDL_GPUTextureSamplerBinding, 5> bindings {{
+			    {toSdl((Locator::config::value().pwOriginalComparison?*diffuse:diffuse->Active()).handle), toSdl((Locator::config::value().pwOriginalComparison?*diffuse:diffuse->Active()).samplerHandle)},
+			    {toSdl((Locator::config::value().pwOriginalComparison?*alpha:alpha->Active()).handle), toSdl((Locator::config::value().pwOriginalComparison?*alpha:alpha->Active()).samplerHandle)},
 			    {toSdl(reflection.colorAttachment), toSdl(reflection.colorSampler)},
+                {toSdl(shoreTexture.handle),toSdl(shoreTexture.samplerHandle)},
+                {toSdl(foamTexture.handle),toSdl(foamTexture.samplerHandle)},
 			}};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 			struct WaterCamera
@@ -871,9 +1351,16 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 				glm::mat4 viewProjection;
 			};
 			const WaterCamera waterCamera {view, viewProj};
-			const float skyType = Locator::skySystem::value().GetCurrentSkyType();
+			const float skyType = Locator::skySystem::value().GetCurrentSkyType()*WeatherLight();
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, &waterCamera, sizeof(waterCamera));
-			SDL_PushGPUFragmentUniformData(commandBuffer, 0, &skyType, sizeof(skyType));
+			const float time=static_cast<float>(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),4096.0));
+            const std::array<glm::vec4,4> waterSettings{{
+                {skyType,shore?std::clamp(config.pwFoamIntensity,0.0f,1.0f):0.0f,std::clamp(config.pwFoamWidth,3.0f,16.0f),time},
+                shore?island->PWShoreFieldBounds():glm::vec4(0),
+                {std::clamp(config.pwFoamSpeed,0.0f,2.0f),std::clamp(config.pwFoamBreakup,0.0f,1.0f),std::clamp(config.pwFoamWash,0.0f,1.0f),0},
+                {textured?1.0f:0.0f,std::clamp(config.pwFoamTextureScale,3.0f,40.0f),std::clamp(config.pwFoamFlow*(_pwWeather.active?1.0f+0.65f*_pwWeather.sample.wind:1.0f),0.0f,2.0f),float(foamTexture.resolution.x)}
+            }};
+            SDL_PushGPUFragmentUniformData(commandBuffer,0,waterSettings.data(),sizeof(waterSettings));
 			DrawGeometry(renderPass, pipelines.water, ocean.GetMesh());
 		}
 	}
@@ -885,25 +1372,54 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 		{
 			const auto& island = Locator::terrainSystem::value();
 			const auto smallBump = textures.Handle(LandIslandInterface::k_SmallBumpTextureId);
-			const auto& albedo = island.GetAlbedoArray();
+			const auto materialConfig=PWRenderConfig(Locator::config::value());
+			const bool original=materialConfig.pwOriginalComparison;
+			const auto& albedo = original?island.GetOriginalAlbedoArray():island.GetAlbedoArray();
+			const auto& smallBumpTexture=original?*smallBump:smallBump->Active();
 			const auto& bump = island.GetBump();
 			const auto& footprint = island.GetFootprintFramebuffer();
-			const std::array<SDL_GPUTextureSamplerBinding, 4> bindings {{
+			const auto& terrainHeight=island.GetHeightMap();
+			const std::array<SDL_GPUTextureSamplerBinding, 5> bindings {{
 			    {toSdl(albedo.handle), toSdl(albedo.samplerHandle)},
 			    {toSdl(bump.handle), toSdl(bump.samplerHandle)},
-			    {toSdl(smallBump->handle), toSdl(smallBump->samplerHandle)},
+			    {toSdl(smallBumpTexture.handle), toSdl(smallBumpTexture.samplerHandle)},
 			    {toSdl(footprint.colorAttachment), toSdl(footprint.colorSampler)},
+			    // Heightmap sampler is clamp-to-edge, linear, base level (legacy unique mapping).
+			    {toSdl(albedo.handle), toSdl(terrainHeight.samplerHandle)},
 			}};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 			const std::array<glm::mat4, 2> cameraData {view, viewProj};
-			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), desc.bumpMapStrength,
-			                            desc.smallBumpMapStrength, 0.0f};
+			const float softness=std::clamp(materialConfig.pwTerrainSoftness,0.0f,1.0f);
+			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness)*materialConfig.pwTerrainBumpAmount,
+			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness)*materialConfig.pwTerrainDetailAmount, shadow?0.0f:materialConfig.pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
-			SDL_PushGPUFragmentUniformData(commandBuffer, 0, &skyAndBump, sizeof(skyAndBump));
+			std::array<glm::vec4,75> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,!shadow?WeatherWetness():0.0f,0},
+			    {std::clamp(materialConfig.pwTerrainTextureScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainBumpScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainDetailScale,1.0f,64.0f),0.0f}}};
+			for(unsigned slot=0;slot<256;++slot)
+				terrainSettings[4+slot/4][slot%4]=original?pw::kTerrainOriginal:island.PWLayerTiling(slot);
+			// Distant grass is a terrain material effect, not additional geometry.
+            // Pack 256 allowed layer bits into 16 exact integer-valued floats.
+            const auto* vegetation=(!shadow&&!original&&desc.drawVegetation)?Locator::terrainSystem::value().PWVegetation():nullptr;
+            if(vegetation&&vegetation->enabled&&vegetation->density>0&&pw::ValidVegetation(*vegetation)){
+                const auto& v=*vegetation;
+                const auto& cfg=Locator::config::value();
+                const float actual=cfg.pwVegetationFarthest>0?std::min(v.range,cfg.pwVegetationFarthest):v.range;
+                const bool exhausted=cfg.pwVegetationBudget>0&&cfg.pwVegetationInstances>=cfg.pwVegetationBudget;
+                const float transition=exhausted?actual:v.range;
+                terrainSettings[68]={v.surfaceDetail,std::max(5.0f,transition*0.30f),std::max(12.0f,transition*0.85f),v.minCoverage};
+                terrainSettings[69]={std::cos(v.maxSlope*0.0174532925f),std::cos(v.minSlope*0.0174532925f),v.minAltitude,v.maxAltitude};
+                terrainSettings[70]={v.clumpStrength,v.clumpSize,std::min(1.0f,v.density/8.0f),0};
+                for(unsigned i=0;i<16;++i){unsigned mask=0;for(unsigned bit=0;bit<16;++bit)if(v.layers[i*16+bit])mask|=1u<<bit;
+                    terrainSettings[71+i/4][i%4]=float(mask);}
+            }
+            SDL_PushGPUFragmentUniformData(commandBuffer,0,terrainSettings.data(),sizeof(terrainSettings));
+			const SDL_GPUTextureSamplerBinding terrainHeightBinding{toSdl(terrainHeight.handle),toSdl(terrainHeight.samplerHandle)};
+			SDL_BindGPUVertexSamplers(renderPass,0,&terrainHeightBinding,1);
 			struct BlockData
 			{
 				glm::vec4 positionAndSize;
 				glm::vec4 islandExtent;
+				glm::vec4 heightGrid;
 			};
 			const auto extent = island.GetExtent();
 			for (const auto& block : island.GetBlocks())
@@ -911,7 +1427,8 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 				const BlockData data {glm::vec4(block.GetMapPosition(),
 				                                LandIslandInterface::k_CellSize * LandIslandInterface::k_CellCount,
 				                                LandIslandInterface::k_CellSize * LandIslandInterface::k_CellCount),
-				                      glm::vec4(extent.minimum, extent.maximum)};
+				                      glm::vec4(extent.minimum, extent.maximum),
+				                      glm::vec4(float(terrainHeight.resolution.x),float(terrainHeight.resolution.y),LandIslandInterface::k_CellSize,255.0f*LandIslandInterface::k_HeightUnit)};
 				SDL_PushGPUVertexUniformData(commandBuffer, 1, &data, sizeof(data));
 				DrawGeometry(renderPass, pipelines.terrain, block.GetMesh());
 			}
@@ -922,7 +1439,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 	const auto& meshes = Locator::resources::value().GetMeshes();
 	const auto drawMeshBatch = [&](entt::id_type meshId, const auto& instances, glm::uvec4 offsets, const auto& meshPipelines,
 	                               bool vegetation) {
-		if (instances.count == 0 || !meshes.Contains(meshId) || (!vegetation && !_entityBoneOffsets.contains(meshId)))
+		if ((desc.hideHand&&meshId==openblack::ecs::components::Hand::k_MeshId)||instances.count == 0 || !meshes.Contains(meshId) || (!vegetation && !_entityBoneOffsets.contains(meshId)))
 		{
 			return;
 		}
@@ -940,10 +1457,38 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			offsets.z =
 			    mesh->IsBoned() && !mesh->GetBoneMatrices().empty() ? static_cast<uint32_t>(mesh->GetBoneMatrices().size()) : 1;
 		}
-		const MeshCamera data {viewProj, glm::vec4(extent.minimum, extent.maximum), offsets};
-		SDL_PushGPUVertexUniformData(commandBuffer, 0, &data, sizeof(data));
-		DrawMeshPrimitives(commandBuffer, renderPass, *mesh, meshPipelines, instances.count,
-		                   std::numeric_limits<uint8_t>::max(), false);
+		auto submit=[&](uint32_t first,uint32_t count,bool reduced){
+			auto batchOffsets=offsets;batchOffsets.x+=first;if(vegetation)batchOffsets.y+=first;
+			const MeshCamera data {viewProj, glm::vec4(extent.minimum, extent.maximum), batchOffsets};
+			SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));
+			DrawMeshPrimitives(commandBuffer,renderPass,*mesh,meshPipelines,count,std::numeric_limits<uint8_t>::max(),false,reduced,shadow,camera.GetOrigin(Camera::Interpolation::Current),vegetation);
+		};
+		const graphics::L3DSubMesh* lodPart=nullptr;
+		if(!Locator::config::value().pwOriginalComparison&&mesh->IsPWCompleteModel()) for(const auto& part:mesh->GetSubMeshes()) if(part->HasReducedLOD()) {lodPart=part.get();break;}
+		if(!lodPart){submit(0,instances.count,false);return;}
+		const auto cameraPosition=glm::vec3(glm::inverse(view)[3]);
+		const auto bounds=lodPart->PWBounds();
+		const auto radius=glm::length(bounds.Size())*0.5f;
+		auto far=[&](uint32_t i) {
+			const auto index=instances.offset+i;
+			const auto& m=vegetation?context.treeInstanceData.at(index).modelMatrix:context.instanceUniforms.at(index);
+			const auto center=glm::vec3(m*glm::vec4(bounds.Center(),1.0f));
+			const auto scale=std::max({glm::length(glm::vec3(m[0])),glm::length(glm::vec3(m[1])),glm::length(glm::vec3(m[2]))});
+			const auto delta=center-cameraPosition;
+			const float r=radius*scale;
+			return pw::UseReducedLOD(glm::dot(delta,delta),r*r);
+		};
+		// Keep instancing efficient: split into at most eight contiguous LOD runs.
+		struct Run{uint32_t first,count;bool reduced;};
+		std::array<Run,8> runs{};size_t runCount=0;
+		for(uint32_t i=0;i<instances.count;++i)
+		{
+			const bool reduced=far(i);
+			if(runCount&&runs[runCount-1].reduced==reduced) ++runs[runCount-1].count;
+			else if(runCount==runs.size()){submit(0,instances.count,false);return;}
+			else runs[runCount++]={i,1,reduced};
+		}
+		for(size_t i=0;i<runCount;++i)submit(runs[i].first,runs[i].count,runs[i].reduced);
 	};
 
 	{
@@ -966,9 +1511,43 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			for (const auto& [meshId, instances] : context.treeInstancedDrawDescs)
 			{
 				drawMeshBatch(meshId, instances,
-				              {_treeMatrixOffset + instances.offset, _treeSwayOffset + instances.offset, 0, 0},
+				              {_treeMatrixOffset + instances.offset, _treeSwayOffset + instances.offset, (!Locator::config::value().pwOriginalComparison&&Locator::config::value().pwGroundTrees)?2u:0u, 0},
 				              pipelines.vegetation, true);
 			}
+            if(_pwGrassCount&&!shadow&&!isReflection&&desc.drawIsland&&(_pwGrassIsLocal||meshes.Contains(_pwGrassMesh))) {
+                const auto& island=Locator::terrainSystem::value();
+                const auto& heightMap=island.GetHeightMap();const auto extent=island.GetExtent();
+                const SDL_GPUTextureSamplerBinding heightBinding{toSdl(heightMap.handle),toSdl(heightMap.samplerHandle)};
+                SDL_BindGPUVertexSamplers(renderPass,0,&heightBinding,1);
+                const std::array<SDL_GPUBuffer*,2> buffers{_sceneMatrices,_sceneMatrices};
+                SDL_BindGPUVertexStorageBuffers(renderPass,0,buffers.data(),2);
+                const MeshCamera data{viewProj,glm::vec4(extent.minimum,extent.maximum),{_pwGrassOffset,_pwGrassSwayOffset,1,_pwGrassTintOffset}};
+                SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));
+                if(_pwGrassIsLocal) {
+                    const auto config=PWRenderConfig(Locator::config::value());
+                    for(const auto& batch:_pwGrassBatches){
+                        if(!batch.count||!pw::IsLocalVegetation(batch.slot))continue;
+                        const auto& asset=_pwLocalGrass[batch.slot-8];
+                        if(!asset.geometry||!asset.texture)continue;
+                        const auto& tex=*asset.texture;
+                        const SDL_GPUTextureSamplerBinding bindings[2]{{toSdl(tex.handle),toSdl(tex.samplerHandle)},
+                            {toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)}};
+                        SDL_BindGPUFragmentSamplers(renderPass,0,bindings,2);
+                        const MeshCamera batchData{viewProj,glm::vec4(extent.minimum,extent.maximum),
+                            {_pwGrassOffset+batch.first,_pwGrassSwayOffset+batch.first,1,_pwGrassTintOffset+batch.first}};
+                        SDL_PushGPUVertexUniformData(commandBuffer,0,&batchData,sizeof(batchData));
+                        const bool softEdge=config.pwCleanFoliage&&(config.pwFoliageEdgeSoftness>0.001f||config.pwFoliageCoverageDebug);
+                        const std::array<glm::vec4,3> settings{{{Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(),0.30f,config.pwSoftLighting,0.0f},
+                            {camera.GetOrigin(Camera::Interpolation::Current),0.0f},{0,0,softEdge?(config.pwFoliageCoverageDebug?4.0f:2.0f)+std::clamp(config.pwFoliageEdgeSoftness,0.0f,1.0f):1.0f,asset.luma}}};
+                        SDL_PushGPUFragmentUniformData(commandBuffer,0,settings.data(),sizeof(settings));
+                        DrawGeometry(renderPass,pipelines.vegetation.at(softEdge?3:1),*asset.geometry,batch.count);
+                    }
+                }else {
+                    const auto mesh=meshes.Handle(_pwGrassMesh);
+                    DrawMeshPrimitives(commandBuffer,renderPass,*mesh,pipelines.vegetation,_pwGrassCount,
+                        std::numeric_limits<uint8_t>::max(),false,false,false,camera.GetOrigin(Camera::Interpolation::Current),true);
+                }
+            }
 		}
 	}
 	if (desc.viewId == RenderPass::Main)
@@ -1046,15 +1625,91 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 		}
 	}
 
+    if(!shadow&&!isReflection&&desc.drawIsland&&hasDepthStencil&&desc.viewId==RenderPass::Main)
+        DrawRain(commandBuffer,renderPass,pipelines.rain,camera);
 	SDL_EndGPURenderPass(renderPass);
 	return true;
 }
 
-bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer) noexcept
+bool RendererSdl3Gpu::LoadLocalVegetation(int slot,uint32_t reload,std::string& error)
+{
+    if(!pw::IsLocalVegetation(slot)){error="Invalid local vegetation slot";return false;}
+    auto& asset=_pwLocalGrass[slot-8];
+    if(asset.attempted&&asset.reload==reload){error=asset.status;return bool(asset.geometry&&asset.texture);}
+    // Cache each requested slot independently; never reload on every frame.
+    asset.attempted=true;asset.reload=reload;
+    asset.geometry.reset();asset.texture.reset();
+    try {
+        const auto* name=pw::LocalVegetationFile(slot);
+        const auto root=pw::Root();
+        if(!name||root.empty())throw std::runtime_error("Local vegetation directory unavailable");
+        const auto base=root/"vegetation"/name;
+        auto obj=base;obj+=".obj";auto png=base;png+=".png";
+        if(!std::filesystem::is_regular_file(obj)||!std::filesystem::is_regular_file(png))
+            throw std::runtime_error("Missing local OBJ/PNG pair: "+base.string());
+        if(std::filesystem::file_size(obj)>2*1024*1024)throw std::runtime_error("Vegetation OBJ exceeds 2 MiB");
+        std::ifstream in(obj);const auto groups=pw::ReadOBJ(in);
+        if(groups.size()!=1)throw std::runtime_error("Local vegetation OBJ requires one material");
+        const auto& source=groups.begin()->second;
+        if(source.empty()||source.size()>3072||source.size()%3)throw std::runtime_error("Local vegetation requires 1-1024 triangles");
+        struct Vertex {glm::vec3 position;glm::vec2 uv;glm::vec3 normal;glm::i16vec2 bones;};
+        static_assert(sizeof(Vertex)==36);
+        std::vector<Vertex> vertices;vertices.reserve(source.size());
+        glm::vec3 lo(std::numeric_limits<float>::max()),hi(-std::numeric_limits<float>::max());
+        for(const auto& v:source) {
+            const glm::vec3 position(v.p[0],v.p[1],v.p[2]);
+            glm::vec3 normal(v.n[0],v.n[1],v.n[2]);
+            if(glm::length(normal)<0.001f)throw std::runtime_error("Invalid vegetation normal");
+            normal=glm::normalize(normal);
+            lo=glm::min(lo,position);hi=glm::max(hi,position);
+            vertices.push_back({position,{v.uv[0],v.uv[1]},normal,{0,0}});
+        }
+        if(hi.y-lo.y<0.001f)throw std::runtime_error("Vegetation mesh has no vertical height (export Y up)");
+        pw::Image image;
+        if(!pw::ReadPNG(png,image,error,2048))throw std::runtime_error(error);
+        bool hasTransparent=false,hasOpaque=false;
+        double lumaSum=0,alphaSum=0;
+        for(size_t i=3;i<image.rgba.size();i+=4){
+            hasTransparent|=image.rgba[i]<77;hasOpaque|=image.rgba[i]>=77;
+            if(image.rgba[i]>=77){const double a=image.rgba[i]/255.0;lumaSum+=a*(0.299*image.rgba[i-3]+0.587*image.rgba[i-2]+0.114*image.rgba[i-1])/255.0;alphaSum+=a;}
+        }
+        asset.luma=alphaSum>0?std::max(0.05f,float(lumaSum/alphaSum)):0.5f;
+        if(!hasTransparent||!hasOpaque)throw std::runtime_error("Vegetation PNG must have visible foliage and a transparent background");
+        pw::PadTransparentRGB(image.rgba,image.width,image.height);
+        VertexDecl decl;
+        decl.emplace_back(VertexAttrib::Attribute::Position,3,VertexAttrib::Type::Float);
+        decl.emplace_back(VertexAttrib::Attribute::TexCoord0,2,VertexAttrib::Type::Float);
+        decl.emplace_back(VertexAttrib::Attribute::Normal,3,VertexAttrib::Type::Float);
+        decl.emplace_back(VertexAttrib::Attribute::Indices,2,VertexAttrib::Type::Int16);
+        auto vb=CreateVertexBuffer(name,{reinterpret_cast<const uint8_t*>(vertices.data()),vertices.size()*sizeof(Vertex)},decl);
+        if(!vb)throw std::runtime_error("Vegetation vertex buffer failed");
+        auto texture=CreateTexture2d(name,image.rgba,{static_cast<uint16_t>(image.width),static_cast<uint16_t>(image.height)},1,
+            TextureFormat::RGBA8,Wrapping::ClampEdge,Filter::LinearMipmap);
+        if(!texture)throw std::runtime_error("Vegetation texture upload failed");
+        asset.geometry=std::make_unique<Mesh>(std::move(vb));
+        asset.texture=std::move(texture);asset.low=lo;asset.high=hi;
+        error=asset.status=std::string("Loaded ")+name+" ("+std::to_string(source.size()/3)+" triangles)";
+        return true;
+    }catch(const std::exception& e){error=asset.status=e.what();return false;}
+}
+
+bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, const DrawSceneDesc& desc) noexcept
 {
 	const auto& context = Locator::rendereringSystem::value().GetContext();
 	_entityBoneOffsets.clear();
-	if (context.instancedDrawDescs.empty() && context.treeInstancedDrawDescs.empty() && !context.footpaths && !context.streams)
+    _pwGrassCount=0;
+    _pwGrassBatches={};
+    _pwGrassIsLocal=false;
+    auto& liveConfig=Locator::config::value();
+    liveConfig.pwVegetationInstances=0;
+    liveConfig.pwVegetationBudget=0;
+    liveConfig.pwVegetationFarthest=0;liveConfig.pwVegetationCacheHit=false;liveConfig.pwVegetationScatterMs=0;
+    auto& island=Locator::terrainSystem::value();
+    auto* rules=desc.drawIsland&&desc.drawVegetation&&!Locator::config::value().pwOriginalComparison?island.PWVegetation():nullptr;
+    const bool grass=rules&&rules->enabled&&pw::ValidVegetation(*rules)&&
+        std::any_of(rules->layers.begin(),rules->layers.end(),[](bool v){return v;});
+    if(!grass)_pwCacheValid=false;
+	if (!grass&&context.instancedDrawDescs.empty() && context.treeInstancedDrawDescs.empty() && !context.footpaths && !context.streams)
 	{
 		return true;
 	}
@@ -1070,6 +1725,55 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer) n
 	_identityMatrixOffset = identityOffset;
 	matrices.emplace_back(1.0f);
 	const auto& meshes = Locator::resources::value().GetMeshes();
+    if(!liveConfig.pwOriginalComparison&&liveConfig.pwGroundTrees&&!context.treeInstanceData.empty()){
+        // Use the exact rendered triangles (two per cell), not filtered heightmap texels.
+        // One small lookup table per upload; no scan of all triangles per tree.
+        const float cellSize=LandIslandInterface::k_CellSize,blockSize=cellSize*LandIslandInterface::k_CellCount;
+        const auto origin=island.GetExtent().minimum;
+        std::map<std::pair<int,int>,const LandBlock*> blocks;
+        auto blockKey=[&](glm::vec2 p){return std::pair<int,int>{int(std::floor((p.x-origin.x)/blockSize)),int(std::floor((p.y-origin.y)/blockSize))};};
+        for(const auto& block:island.GetBlocks())blocks.emplace(blockKey(block.GetMapPosition()+glm::vec2(0.01f)),&block);
+        auto ground=[&](glm::vec2 pos,float& y){
+            auto it=blocks.find(blockKey(pos));if(it==blocks.end())return false;
+            const auto& block=*it->second;
+            const auto local=pos-block.GetMapPosition();
+            const int x=int(std::floor(local.x/cellSize)),z=int(std::floor(local.y/cellSize));
+            if(x<0||z<0||x>=LandIslandInterface::k_CellCount||z>=LandIslandInterface::k_CellCount)return false;
+            const auto& tris=block.PWVegetationTriangles();
+            const size_t first=2*(size_t(x)*LandIslandInterface::k_CellCount+z);
+            for(size_t j=first;j<std::min(first+2,tris.size());++j){
+                const auto& t=tris[j];
+                const glm::vec2 a(t.positions[0].x,t.positions[0].z),b(t.positions[1].x,t.positions[1].z),c(t.positions[2].x,t.positions[2].z);
+                const auto ab=b-a,ac=c-a,q=local-a;
+                const float det=ab.x*ac.y-ab.y*ac.x;if(std::abs(det)<0.001f)continue;
+                const float u=(q.x*ac.y-q.y*ac.x)/det,v=(ab.x*q.y-ab.y*q.x)/det;
+                if(u<-0.0001f||v<-0.0001f||u+v>1.0001f)continue;
+                if(t.coastAlpha[0]*(1-u-v)+t.coastAlpha[1]*u+t.coastAlpha[2]*v<0.5f)return false;
+                y=t.positions[0].y*(1-u-v)+t.positions[1].y*u+t.positions[2].y*v;return true;
+            }
+            return false;
+        };
+        for(const auto& [id,batch]:context.treeInstancedDrawDescs){
+            if(!meshes.Contains(id))continue;
+            const auto mesh=meshes.Handle(id);
+            auto bounds=mesh->GetBoundingBox();
+            if(mesh->IsPWCompleteModel())for(const auto& part:mesh->GetSubMeshes())if(part->HasPWGeometry()){bounds=part->PWBounds();break;}
+            for(uint32_t i=0;i<batch.count;++i){
+                const size_t index=_treeMatrixOffset+batch.offset+i;
+                if(index>=matrices.size())continue;
+                auto& m=matrices[index];const glm::vec2 pos(m[3].x,m[3].z);
+                float y;if(!ground(pos,y))continue;
+                // Small root footprint seats the trunk into a slope without tilting the canopy.
+                const float scale=glm::length(glm::vec3(m[0]));
+                const float radius=std::clamp(std::min(bounds.Size().x,bounds.Size().z)*scale*0.08f,0.3f,1.25f);
+                for(const auto& offset:std::array<glm::vec2,4>{{{radius,0},{-radius,0},{0,radius},{0,-radius}}}){
+                    float edge;if(ground(pos+offset,edge))y=std::min(y,edge);
+                }
+                const float rootOffset=bounds.minima.y*m[1].y;
+                if(std::isfinite(rootOffset))m[3].y=y-std::clamp(rootOffset,-5.0f,5.0f)-0.15f;
+            }
+        }
+    }
 	for (const auto& [key, instances] : context.instancedDrawDescs)
 	{
 		if (_entityBoneOffsets.contains(key.meshId) || !meshes.Contains(key.meshId))
@@ -1088,8 +1792,280 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer) n
 			_entityBoneOffsets.emplace(key.meshId, identityOffset);
 		}
 	}
-	const auto matrixBytes = matrices.size() * sizeof(glm::mat4);
-	const auto swayBytes = context.treeInstanceData.size() * sizeof(glm::vec4);
+	// Render-only instances: no ECS, collisions, object footprints or save-game changes.
+    std::vector<glm::vec4> grassSway,grassTint;
+    const auto scatterStart=std::chrono::steady_clock::now();
+    const double scatterTime=std::chrono::duration<double>(scatterStart.time_since_epoch()).count();
+    auto& batches=_pwCachedGrass;
+    const auto eyeForCache=grass?desc.camera->GetOrigin(Camera::Interpolation::Current):glm::vec3(0);
+    const auto viewForCache=grass?desc.camera->GetViewMatrix(Camera::Interpolation::Current):glm::mat4(1);
+    const glm::vec3 direction(viewForCache[0][2],viewForCache[1][2],viewForCache[2][2]);
+    const auto projection=grass?desc.camera->GetProjectionMatrix():glm::mat4(1);
+    const auto moved=eyeForCache-_pwCacheEye;
+    const bool reuse=grass&&pw::IsLocalVegetation(rules->mesh)&&_pwCacheValid&&_pwCacheRules==*rules&&
+        _pwCacheRevision==island.PWVegetationRevision()&&_pwCacheReload==liveConfig.pwVegetationReload&&
+        _pwCacheTiling==liveConfig.pwTerrainTextureScale&&projection==_pwCacheProjection&&
+        pw::GrassCacheReusable(scatterTime-_pwCacheTime,glm::dot(moved,moved),glm::dot(direction,_pwCacheDirection));
+    unsigned accepted=0;
+    float farthest=0;
+    _pwGrassOffset=static_cast<uint32_t>(matrices.size());
+    if(reuse){
+        _pwGrassIsLocal=true;
+        _pwGrassBatches[0].slot=rules->mesh;_pwGrassBatches[1].slot=rules->mixMesh2;_pwGrassBatches[2].slot=rules->mixMesh3;
+        liveConfig.pwVegetationBudget=_pwCacheBudget;farthest=_pwCacheFarthest;
+    }else{
+        for(auto& batch:batches)batch.clear();
+        _pwCacheValid=false;
+    }
+    if(grass&&!reuse) {
+        const auto& s=*rules;
+        _pwGrassIsLocal=pw::IsLocalVegetation(s.mesh);
+        std::array<openblack::AxisAlignedBoundingBox,3> variantBounds{};
+        std::array<int,3> slots{s.mesh,s.mixMesh2,s.mixMesh3};
+        std::array<float,3> weights{1.0f,s.mixWeight2,s.mixWeight3};
+        unsigned triangleCount=1;
+        bool available=false;
+        if(_pwGrassIsLocal) {
+            liveConfig.pwVegetationStatus.clear();
+            for(unsigned k=0;k<3;++k){
+                if(weights[k]<=0)continue;
+                std::string status;
+                if(!LoadLocalVegetation(slots[k],liveConfig.pwVegetationReload,status))weights[k]=0;
+                else {
+                    const auto& asset=_pwLocalGrass[slots[k]-8];
+                    variantBounds[k]={asset.low,asset.high};
+                    triangleCount=std::max(triangleCount,asset.geometry->GetVertexBuffer().vertexCount/3);
+                    available=true;
+                }
+                if(!liveConfig.pwVegetationStatus.empty())liveConfig.pwVegetationStatus+="; ";
+                liveConfig.pwVegetationStatus+=status;
+            }
+        }else {
+            weights={1,0,0};
+            _pwGrassMesh=openblack::resources::HashIdentifier(static_cast<openblack::MeshId>(pw::kVegetationMeshes[s.mesh]));
+            available=meshes.Contains(_pwGrassMesh);
+            if(available)variantBounds[0]=meshes.Handle(_pwGrassMesh)->GetBoundingBox();
+            liveConfig.pwVegetationStatus=available?"Legacy vegetation mesh":"Legacy mesh unavailable";
+        }
+        for(unsigned k=0;k<3;++k){
+            const float h=variantBounds[k].Size().y;
+            if(!std::isfinite(h)||h<0.001f)weights[k]=0;
+            _pwGrassBatches[k].slot=slots[k];
+        }
+        if(available&&(weights[0]+weights[1]+weights[2]>0)) {
+            const auto eye=desc.camera->GetOrigin(Camera::Interpolation::Current);
+            const glm::vec2 eyeXZ{eye.x,eye.z};
+            const float range2=s.range*s.range;
+            const auto distance2=[&](glm::vec2 p){auto d=p-eyeXZ;return glm::dot(d,d);};
+            struct Exclusion {glm::vec2 low,high;};
+            std::vector<Exclusion> exclusions;
+            // Conservative transformed bounds of static buildings/footprint-bearing props.
+            for(const auto& [key,batch]:context.instancedDrawDescs) {
+                if(!meshes.Contains(key.meshId))continue;
+                const auto object=meshes.Handle(key.meshId);
+                if(!object->GetDebugName().starts_with("Building")&&object->GetFootprints().empty())continue;
+                const auto b=object->GetBoundingBox();
+                for(uint32_t j=0;j<batch.count;++j) {
+                    const auto& m=context.instanceUniforms.at(batch.offset+j);
+                    const glm::vec2 center{m[3].x,m[3].z};
+                    const float radius=glm::length(b.Size())*std::max({glm::length(glm::vec3(m[0])),glm::length(glm::vec3(m[1])),glm::length(glm::vec3(m[2]))})+2;
+                    if(distance2(center)>(s.range+radius)*(s.range+radius))continue;
+                    Exclusion box{glm::vec2(std::numeric_limits<float>::max()),glm::vec2(-std::numeric_limits<float>::max())};
+                    for(unsigned c=0;c<8;++c){
+                        auto p=m*glm::vec4(c&1?b.maxima.x:b.minima.x,c&2?b.maxima.y:b.minima.y,c&4?b.maxima.z:b.minima.z,1);
+                        box.low=glm::min(box.low,glm::vec2(p.x,p.z));box.high=glm::max(box.high,glm::vec2(p.x,p.z));
+                    }
+                    box.low-=glm::vec2(0.5f);box.high+=glm::vec2(0.5f);exclusions.push_back(box);
+                }
+            }
+            {
+                const float blockSize=LandIslandInterface::k_CellSize*LandIslandInterface::k_CellCount;
+                std::vector<const LandBlock*> nearby;
+                for(const auto& block:island.GetBlocks()) {
+                    const auto p=block.GetMapPosition();
+                    const auto q=glm::clamp(eyeXZ,p,p+glm::vec2(blockSize));
+                    if(distance2(q)<(s.range+s.bleedMargin+15)*(s.range+s.bleedMargin+15))nearby.push_back(&block);
+                }
+                const unsigned budget=std::min(s.instanceLimit,_pwGrassIsLocal?std::min(131072u,1200000u/triangleCount):32768u);
+                liveConfig.pwVegetationBudget=budget;
+                const auto* albedo=island.PWVegetationAlbedo();
+                const auto extent=island.GetExtent();
+                std::array<float,256> layerModes{};
+                for(unsigned i=0;i<std::min(256u,island.PWLayerCount());++i)layerModes[i]=island.PWLayerTiling(i);
+                const bool canTint=_pwGrassIsLocal&&s.groundTint>0&&albedo&&!albedo->empty();
+                auto sampleLayer=[&](unsigned layer,glm::vec3 p,glm::vec2 map) {
+                    if(!albedo||layer>=albedo->size())return glm::vec3(0.5f);
+                    const auto& im=(*albedo)[layer];
+                    const float mode=layerModes[layer];
+                    glm::vec2 uv;
+                    if(mode<-1.5f){const auto span=extent.maximum-extent.minimum;uv={(p.z-extent.minimum.y)/std::max(span.y,1.0f),(p.x-extent.minimum.x)/std::max(span.x,1.0f)};}
+                    else if(mode<0)uv={(p.z-map.y)/blockSize,(p.x-map.x)/blockSize};
+                    else {const float repeats=mode>0?mode:liveConfig.pwTerrainTextureScale;uv=glm::vec2(p.z,p.x)*(repeats/blockSize);}
+                    const auto rgb=pw::SampleGrassAlbedo(im.rgba.data(),im.width,uv.x,uv.y,mode>=0);
+                    return glm::vec3(rgb[0],rgb[1],rgb[2]);
+                };
+                // World-space coverage contours. Spatial bins bound the neighbour search even
+                // when bleed crosses an entirely different terrain triangle or a block edge.
+                const bool bleed=s.bleedMargin>0&&s.bleedStrength>0&&std::any_of(s.bleedLayers.begin(),s.bleedLayers.end(),[](bool v){return v;});
+                std::map<std::pair<int,int>,std::vector<pw::GrassSegment>> contours;
+                auto bin=[](float v){return int(std::floor(v/16.0f));};
+                if(bleed)for(const auto* block:nearby){
+                    const auto map=block->GetMapPosition();
+                    for(const auto& t:block->PWVegetationTriangles()){
+                        if(!t.dry)continue;
+                        std::array<pw::GrassPoint,3> points{};
+                        std::array<float,3> values{};
+                        for(unsigned k=0;k<3;++k){
+                            points[k]={t.positions[k].x+map.x,t.positions[k].z+map.y};
+                            const float blend=t.blend[k]/255.0f;
+                            values[k]=std::lerp(s.layers[t.first[k]]?1.0f:0.0f,s.layers[t.second[k]]?1.0f:0.0f,blend);
+                        }
+                        pw::GrassSegment edge;
+                        if(!pw::GrassContour(points,values,s.minCoverage,edge))continue;
+                        const int x0=bin(std::min(edge.a[0],edge.b[0])-s.bleedMargin),x1=bin(std::max(edge.a[0],edge.b[0])+s.bleedMargin);
+                        const int z0=bin(std::min(edge.a[1],edge.b[1])-s.bleedMargin),z1=bin(std::max(edge.a[1],edge.b[1])+s.bleedMargin);
+                        for(int x=x0;x<=x1;++x)for(int z=z0;z<=z1;++z)contours[{x,z}].push_back(edge);
+                    }
+                }
+                auto boundaryDistance=[&](float x,float z){
+                    float d2=s.bleedMargin*s.bleedMargin;
+                    const auto found=contours.find({bin(x),bin(z)});
+                    if(found!=contours.end())for(const auto& edge:found->second)d2=std::min(d2,pw::GrassSegmentDistance2({x,z},edge));
+                    return std::sqrt(d2);
+                };
+                struct CandidateTriangle {float distance;const LandBlock* block;size_t index;};
+                std::vector<CandidateTriangle> order;
+                const auto viewProjection=desc.camera->GetProjectionMatrix()*desc.camera->GetViewMatrix(Camera::Interpolation::Current);
+                for(const auto* block:nearby){
+                    const auto map=block->GetMapPosition();
+                    const auto& tris=block->PWVegetationTriangles();
+                    for(size_t i=0;i<tris.size();++i){
+                        const auto& t=tris[i];if(!t.dry)continue;
+                        bool allowed=false,bleedTarget=false;
+                        for(unsigned k=0;k<3;++k){
+                            allowed|=s.layers[t.first[k]]||s.layers[t.second[k]];
+                            bleedTarget|=bleed&&(s.bleedLayers[t.first[k]]||s.bleedLayers[t.second[k]]);
+                        }
+                        if(!allowed&&!bleedTarget)continue;
+                        if(!allowed&&bleedTarget){
+                            bool nearEdge=false;
+                            const auto center=(t.positions[0]+t.positions[1]+t.positions[2])/3.0f+glm::vec3(map.x,0,map.y);
+                            for(int x=bin(center.x-15);x<=bin(center.x+15);++x)for(int z=bin(center.z-15);z<=bin(center.z+15);++z)
+                                nearEdge|=contours.contains({x,z});
+                            if(!nearEdge)continue;
+                        }
+                        const auto c=(t.positions[0]+t.positions[1]+t.positions[2])/3.0f+glm::vec3(map.x,0,map.y);
+                        const auto delta=c-eye;const float dist=glm::dot(delta,delta);
+                        if(dist>(s.range+15)*(s.range+15))continue;
+                        // Conservative clip test of the triangle plus vegetation extent: never reject
+                        // a near/behind-camera vertex or anything overlapping the expanded frustum.
+                        bool left=true,right=true,bottom=true,top=true;
+                        for(const auto& vertex:t.positions)for(float y:{-s.maxHeight,s.maxHeight*2.0f}){
+                            const auto clip=viewProjection*glm::vec4(vertex+glm::vec3(map.x,y,map.y),1);
+                            if(clip.w<=0){left=right=bottom=top=false;continue;}
+                            const float margin=clip.w*1.35f+10.0f;
+                            left&=clip.x<-margin;right&=clip.x>margin;bottom&=clip.y<-margin;top&=clip.y>margin;
+                        }
+                        if(left||right||bottom||top)continue;
+                        order.push_back({dist,block,i});
+                    }
+                }
+                std::sort(order.begin(),order.end(),[](const auto& a,const auto& b){return a.distance<b.distance;});
+                const float time=static_cast<float>(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),1000.0));
+                for(const auto& entry:order) {
+                        if(accepted>=budget)break;
+                        const auto* block=entry.block;const auto i=entry.index;
+                        const auto bp=block->GetBlockPosition();const auto map=block->GetMapPosition();
+                        const auto& t=block->PWVegetationTriangles()[i];
+                        auto n=glm::cross(t.positions[1]-t.positions[0],t.positions[2]-t.positions[0]);
+                        const float length=glm::length(n);if(length<0.001f)continue;
+                        const float projectedArea=std::abs(n.y)*0.5f;
+                        n/=length;if(n.y<0)n=-n;
+                        const float slope=std::acos(std::clamp(n.y,0.0f,1.0f))*57.2957795f;
+                        if(slope<s.minSlope||slope>=s.maxSlope)continue;
+                        const auto center=(t.positions[0]+t.positions[1]+t.positions[2])/3.0f;
+                        if(distance2(glm::vec2(center.x+map.x,center.z+map.y))>(s.range+15)*(s.range+15))continue;
+                        const uint32_t seed=pw::GrassHash(uint32_t(bp.x)*73856093u^uint32_t(bp.y)*19349663u^uint32_t(i)*83492791u);
+                        const float lodDensity=pw::GrassDistanceDensity(std::sqrt(entry.distance),s.range);
+                        // Reduce the candidate work itself instead of generating and rejecting distant tufts.
+                        const unsigned candidates=pw::GrassCandidateCount(projectedArea,s.density*lodDensity,seed);
+                        for(unsigned j=0;j<candidates&&accepted<budget;++j) {
+                            const uint32_t id=pw::GrassHash(seed+j*31337u);
+                            const auto w=pw::GrassWeights(id);
+                            auto p=t.positions[0]*w[0]+t.positions[1]*w[1]+t.positions[2]*w[2];
+                            p.x+=map.x;p.z+=map.y;
+                            const float d2=distance2(glm::vec2(p.x,p.z))+(p.y-eye.y)*(p.y-eye.y);
+                            if(d2>=range2)continue;
+                            const float coverage=pw::Coverage(s,t.first,t.second,t.blend,w);
+                            float chance=pw::Suitability(s,coverage,slope,p.y,t.dry);
+                            bool spilling=false;
+                            if(chance<=0&&bleed&&coverage<s.minCoverage&&p.y>=s.minAltitude&&p.y<=s.maxAltitude){
+                                const float target=pw::LayerCoverage(s.bleedLayers,t.first,t.second,t.blend,w);
+                                if(target>=0.5f){
+                                    const float noise=pw::GrassNoise(p.x/s.bleedPatchSize+73,p.z/s.bleedPatchSize-29);
+                                    chance=pw::GrassBleedChance(boundaryDistance(p.x,p.z),s.bleedMargin,s.bleedStrength,noise,target);
+                                    chance*=std::clamp((s.maxSlope-slope)/10.0f,0.0f,1.0f);
+                                    spilling=chance>0;
+                                }
+                            }
+                            if(chance<=0||pw::GrassRandom(id+2)>=chance)continue;
+                            if(pw::GrassRandom(id+7)>=pw::GrassClump(p.x,p.z,s.clumpSize,s.clumpStrength))continue;
+                            if(std::any_of(exclusions.begin(),exclusions.end(),[&](const auto& b){return p.x>=b.low.x&&p.x<=b.high.x&&p.z>=b.low.y&&p.z<=b.high.y;}))continue;
+                            const float fade=pw::GrassFade(std::sqrt(d2),s.range);
+                            const float height=(s.minHeight+(s.maxHeight-s.minHeight)*pw::GrassRandom(id+3))*fade*(spilling?0.75f:1.0f);
+                            const unsigned variant=pw::ChooseGrassVariant(weights,pw::GrassRandom(id+8));
+                            const auto& bounds=variantBounds[variant];
+                            const float modelHeight=bounds.Size().y;
+                            const bool tintEnabled=canTint&&slots[variant]>=8&&slots[variant]<=10;
+                            if(height<0.015f)continue;
+                            auto m=glm::translate(glm::mat4(1),p+glm::vec3(0,0.015f,0));
+                            auto axis=glm::cross(glm::vec3(0,1,0),n);
+                            if(s.alignment>0&&glm::length(axis)>0.001f)m=glm::rotate(m,slope*0.0174532925f*s.alignment,glm::normalize(axis));
+                            m=glm::rotate(m,pw::GrassRandom(id+4)*6.2831853f,glm::vec3(0,1,0));
+                            const float scale=height/modelHeight;
+                            const float width=s.width*(0.8f+0.4f*pw::GrassRandom(id+6));
+                            m=glm::scale(m,glm::vec3(scale*width,scale,scale*width));
+                            m=glm::translate(m,glm::vec3(-bounds.Center().x,-bounds.minima.y,-bounds.Center().z));
+                            const glm::vec4 sway(s.wind,s.wind*0.35f,time*1.5f,pw::GrassRandom(id+5)*6.2831853f);
+                            glm::vec3 tint(1.0f);
+                            if(tintEnabled) {
+                                tint=glm::vec3(0);
+                                for(unsigned k=0;k<3;++k) {
+                                    const float b=t.blend[k]/255.0f;
+                                    if(w[k]<0.0001f)continue;
+                                    const auto first=sampleLayer(t.first[k],p,map);
+                                    const auto second=t.first[k]==t.second[k]?first:sampleLayer(t.second[k],p,map);
+                                    tint+=glm::mix(first,second,b)*w[k];
+                                }
+                            }
+                            batches[variant].push_back({m,sway,glm::vec4(tint,tintEnabled?s.groundTint:0.0f)});
+                            ++accepted;
+                            farthest=std::max(farthest,std::sqrt(d2));
+                        }
+                }
+            }
+        }
+    }
+    if(grass&&!reuse&&_pwGrassIsLocal){
+        _pwCacheRules=*rules;_pwCacheRevision=island.PWVegetationRevision();_pwCacheReload=liveConfig.pwVegetationReload;
+        _pwCacheTiling=liveConfig.pwTerrainTextureScale;_pwCacheEye=eyeForCache;_pwCacheDirection=direction;
+        _pwCacheProjection=projection;_pwCacheTime=scatterTime;_pwCacheBudget=liveConfig.pwVegetationBudget;
+        _pwCacheFarthest=farthest;_pwCacheValid=true;
+    }
+    // Each variant draws its own contiguous span, but all use one scatter and shared cap.
+    const float windTime=static_cast<float>(std::fmod(scatterTime,1000.0))*1.5f;
+    for(unsigned k=0;k<3;++k){
+        _pwGrassBatches[k].first=static_cast<uint32_t>(grassSway.size());
+        _pwGrassBatches[k].count=static_cast<uint32_t>(batches[k].size());
+        for(const auto& instance:batches[k]){matrices.push_back(instance.matrix);auto sway=instance.sway;sway.z=windTime;
+            if(_pwWeather.active){const float gust=1.0f+1.1f*_pwWeather.sample.wind;sway.x*=gust;sway.y*=gust;}grassSway.push_back(sway);grassTint.push_back(instance.tint);}
+    }
+    _pwGrassCount=static_cast<uint32_t>(grassSway.size());
+    liveConfig.pwVegetationInstances=_pwGrassCount;
+    liveConfig.pwVegetationFarthest=farthest;liveConfig.pwVegetationCacheHit=reuse;
+    liveConfig.pwVegetationScatterMs=std::chrono::duration<float,std::milli>(std::chrono::steady_clock::now()-scatterStart).count();
+    const auto matrixBytes = matrices.size() * sizeof(glm::mat4);
+    const auto swayBytes = (context.treeInstanceData.size()+grassSway.size()+grassTint.size()) * sizeof(glm::vec4);
 	if (matrixBytes > std::numeric_limits<uint32_t>::max() || swayBytes > std::numeric_limits<uint32_t>::max() - matrixBytes)
 	{
 		SPDLOG_LOGGER_ERROR(spdlog::get("graphics"), "Scene matrix buffer is too large");
@@ -1097,6 +2073,8 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer) n
 	}
 	// Bind this storage buffer as matrices and as vec4s; sway data follows the matrices.
 	_treeSwayOffset = static_cast<uint32_t>(matrixBytes / sizeof(glm::vec4));
+    _pwGrassSwayOffset=_treeSwayOffset+static_cast<uint32_t>(context.treeInstanceData.size());
+    _pwGrassTintOffset=_pwGrassSwayOffset+static_cast<uint32_t>(grassSway.size());
 	std::vector<uint8_t> memory(matrixBytes + swayBytes);
 	std::memcpy(memory.data(), matrices.data(), matrixBytes);
 	for (size_t i = 0; i < context.treeInstanceData.size(); ++i)
@@ -1104,6 +2082,9 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer) n
 		std::memcpy(memory.data() + matrixBytes + i * sizeof(glm::vec4), &context.treeInstanceData[i].swayParams,
 		            sizeof(glm::vec4));
 	}
+    if(!grassSway.empty())std::memcpy(memory.data()+matrixBytes+context.treeInstanceData.size()*sizeof(glm::vec4),
+                                      grassSway.data(),grassSway.size()*sizeof(glm::vec4));
+    if(!grassTint.empty())std::memcpy(memory.data()+matrixBytes+(context.treeInstanceData.size()+grassSway.size())*sizeof(glm::vec4),grassTint.data(),grassTint.size()*sizeof(glm::vec4));
 	if (memory.size() > _sceneMatrixCapacity)
 	{
 		const SDL_GPUBufferCreateInfo info {.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,
@@ -1147,10 +2128,20 @@ void RendererSdl3Gpu::DrawSky(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURender
 {
 	const auto& sky = Locator::skySystem::value();
 	const auto viewProjection = camera.GetViewProjectionMatrix(Camera::Interpolation::Current);
-	const std::array<float, 2> skyData {sky.GetCurrentSkyType(), Locator::config::value().skyAlignment + 1.0f};
-	const auto& texture = sky.GetTexture();
-	const SDL_GPUTextureSamplerBinding binding {toSdl(texture.handle), toSdl(texture.samplerHandle)};
-	SDL_BindGPUFragmentSamplers(renderPass, 0, &binding, 1);
+	const auto& cfg=Locator::config::value();
+    const bool clouds=_pwWeather.active&&cfg.pwWeatherEnabled&&!cfg.pwOriginalComparison&&bool(_pwCloudNoise);
+    const auto sample=clouds?_pwWeather.sample:pw::WeatherSample{};
+    const std::array<glm::vec4,4> skyData{{
+        {sky.GetCurrentSkyType(),cfg.skyAlignment+1.0f,clouds?cfg.pwCloudOpacity:0.0f,sample.coverage},
+        {camera.GetOrigin(Camera::Interpolation::Current),cfg.pwCloudAltitude},
+        {_pwCloudOffset.x,_pwCloudOffset.y,cfg.pwCloudScale,sample.darkness},
+        {sample.fog,_pwWeather.active&&cfg.pwLightning?_pwStorm.flash*cfg.pwLightningStrength:0.0f,std::cos(_pwStorm.azimuth),std::sin(_pwStorm.azimuth)}
+    }};
+    const auto& texture=sky.GetTexture();
+    const auto& cloudTexture=clouds?*_pwCloudNoise:*_whiteTexture;
+    const SDL_GPUTextureSamplerBinding bindings[2]{{toSdl(texture.handle),toSdl(texture.samplerHandle)},
+        {toSdl(cloudTexture.handle),toSdl(cloudTexture.samplerHandle)}};
+    SDL_BindGPUFragmentSamplers(renderPass,0,bindings,2);
 	SDL_PushGPUVertexUniformData(commandBuffer, 0, &viewProjection, sizeof(viewProjection));
 	SDL_PushGPUFragmentUniformData(commandBuffer, 0, skyData.data(), sizeof(skyData));
 	DrawGeometry(renderPass, pipeline, sky.GetMesh().GetSubMeshes()[0]->GetMesh());
@@ -1226,9 +2217,12 @@ void RendererSdl3Gpu::SetProfile([[maybe_unused]] bool value) noexcept
 
 void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass,
                                          const L3DMesh& mesh, const std::array<SDL_GPUGraphicsPipeline*, 6>& pipelines,
-                                         uint32_t instanceCount, uint8_t subMeshIndex, bool drawAll) const
+                                         uint32_t instanceCount, uint8_t subMeshIndex, bool drawAll, bool reduced, bool shadow, glm::vec3 eye, bool placedVegetation) const
 {
 	const auto& textures = Locator::resources::value().GetTextures();
+	const auto config=PWRenderConfig(Locator::config::value());
+	const bool original=config.pwOriginalComparison;
+	const bool complete=!original&&mesh.IsPWCompleteModel();
 	for (size_t index = 0; const auto& subMesh : mesh.GetSubMeshes())
 	{
 		const auto currentIndex = index++;
@@ -1236,18 +2230,27 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 		{
 			continue;
 		}
-		const auto flags = subMesh->GetFlags();
-		if (!drawAll && (flags.isPhysics || flags.status != 0 || (flags.lodMask & 1) == 0))
+		if (complete && !subMesh->HasPWGeometry()) continue;
+		if (!complete && !drawAll && !(original?subMesh->DrawOriginalInWorld():subMesh->DrawInWorld()))
 		{
 			continue;
 		}
-		const auto& geometry = subMesh->GetMesh();
+		const auto& geometry = original?subMesh->OriginalMesh():subMesh->GetMesh();
 		const SDL_GPUBufferBinding vertices {toSdl(geometry.GetVertexBuffer().handle), 0};
-		const SDL_GPUBufferBinding indices {toSdl(geometry.GetIndexBuffer().handle), 0};
+		const SDL_GPUBufferBinding indices {toSdl((original?geometry.GetIndexBuffer():subMesh->IndexForLOD(reduced)).handle), 0};
 		SDL_BindGPUVertexBuffers(renderPass, 0, &vertices, 1);
 		SDL_BindGPUIndexBuffer(renderPass, &indices, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-		for (const auto& primitive : subMesh->GetPrimitives())
+		for (const auto& primitive : (original?subMesh->OriginalPrimitives():subMesh->PrimitivesForLOD(reduced)))
 		{
+			const bool cutout=primitive.alphaTest||primitive.thresholdAlpha;
+			const bool legacyClean=placedVegetation&&!original&&config.pwCleanFoliage&&primitive.depthWrite&&primitive.blend==L3DSubMesh::Primitive::BlendMode::Standard;
+            // Legacy chroma and non-depth-writing alpha materials also need coverage filtering.
+            // Do not reinterpret additive or unrelated opaque materials.
+            const bool clean=shadow?legacyClean:(placedVegetation&&!original&&config.pwCleanFoliage&&
+                primitive.blend!=L3DSubMesh::Primitive::BlendMode::Additive&&
+                (cutout||primitive.blend==L3DSubMesh::Primitive::BlendMode::Standard));
+            if(shadow&&(primitive.blend==L3DSubMesh::Primitive::BlendMode::Additive||
+			    (!cutout&&!clean&&(!primitive.depthWrite||primitive.blend!=L3DSubMesh::Primitive::BlendMode::Disabled)))) continue;
 			const Texture2d* texture = _whiteTexture.get();
 			if (const auto skin = mesh.GetSkins().find(primitive.skinID); skin != mesh.GetSkins().end())
 			{
@@ -1255,14 +2258,28 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			}
 			else if (textures.Contains(primitive.skinID))
 			{
-				texture = textures.Handle(primitive.skinID).operator->();
+				const auto source=textures.Handle(primitive.skinID);
+				texture = original?&*source:&source->Active();
 			}
-			const SDL_GPUTextureSamplerBinding diffuse {toSdl(texture->handle), toSdl(texture->samplerHandle)};
-			SDL_BindGPUFragmentSamplers(renderPass, 0, &diffuse, 1);
-			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType(),
-			                          primitive.thresholdAlpha ? primitive.alphaCutoutThreshold : 0.0f, 0, 0};
-			SDL_PushGPUFragmentUniformData(commandBuffer, 0, &skyAlpha, sizeof(skyAlpha));
-			const auto pipelineIndex = static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);
+			const bool pbr=!shadow&&config.pwPBR&&primitive.blend!=L3DSubMesh::Primitive::BlendMode::Additive;
+			const bool hasMap=pbr&&texture->pwMaterial;
+			const auto* material=hasMap?texture->pwMaterial.get():_whiteTexture.get();
+			const SDL_GPUTextureSamplerBinding bindings[2]{
+			    {toSdl(texture->handle),toSdl(texture->samplerHandle)},
+			    {toSdl(material->handle),toSdl(material->samplerHandle)}};
+			SDL_BindGPUFragmentSamplers(renderPass,0,bindings,2);
+			const float authoredThreshold=primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f;
+            const float threshold=clean?(shadow?std::max(authoredThreshold,config.pwFoliageCutoff):config.pwFoliageCutoff):authoredThreshold;
+            const bool softEdge=clean&&!shadow&&(config.pwFoliageEdgeSoftness>0.001f||config.pwFoliageCoverageDebug);
+            const float coverageMode=softEdge?(config.pwFoliageCoverageDebug?4.0f:2.0f)+std::clamp(config.pwFoliageEdgeSoftness,0.0f,1.0f):((cutout||clean)?1.0f:0.0f);
+			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(),
+			                          shadow&&(cutout||clean)?std::max(0.25f,threshold):threshold,
+			                          shadow?0.0f:config.pwSoftLighting,
+			                          shadow?0.0f:config.pwSurfaceRelief};
+			const std::array<glm::vec4,3> materialSettings{{skyAlpha,{eye,pbr?std::clamp(config.pwPBRStrength,0.0f,1.0f):0.0f},{hasMap?1.0f:0.0f,std::clamp(config.pwPBRSpecular,0.0f,1.0f),coverageMode,(!shadow&&!cutout&&!clean)?WeatherWetness():0.0f}}};
+			SDL_PushGPUFragmentUniformData(commandBuffer,0,materialSettings.data(),sizeof(materialSettings));
+			const auto pipelineIndex = softEdge?(primitive.depthWrite?size_t(3):size_t(2)):
+                (shadow?size_t(1):(clean?(primitive.depthWrite?size_t(1):size_t(0)):static_cast<size_t>(primitive.blend)*2+(primitive.depthWrite?1:0)));
 			SDL_BindGPUGraphicsPipeline(renderPass, pipelines.at(pipelineIndex));
 			SDL_DrawGPUIndexedPrimitives(renderPass, primitive.indicesCount, instanceCount, primitive.indicesOffset, 0, 0);
 		}
@@ -1372,7 +2389,7 @@ void RendererSdl3Gpu::DrawMesh(const L3DMesh& mesh, const L3DMeshSubmitDesc& des
 	const auto& heightMap = island.GetHeightMap();
 	const SDL_GPUTextureSamplerBinding heightBinding {toSdl(heightMap.handle), toSdl(heightMap.samplerHandle)};
 	SDL_BindGPUVertexSamplers(pass, 0, &heightBinding, 1);
-	DrawMeshPrimitives(commandBuffer, pass, mesh, pipelines.objects, 1, subMeshIndex, desc.drawAll);
+	DrawMeshPrimitives(commandBuffer, pass, mesh, pipelines.objects, 1, subMeshIndex, desc.drawAll,false,false,desc.camera->GetOrigin());
 	if (desc.boundingBox != nullptr)
 	{
 		struct LineData
@@ -1557,6 +2574,23 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 		bytesPerLayer = SDL_CalculateGPUTextureFormatSize(sdlFormat, resolution.x, resolution.y, 1);
 		memory = decoded;
 	}
+	pw::MipChain mipChain;
+	try
+	{
+		if(filter==Filter::TerrainMipmap&&format==TextureFormat::RGBA8)
+			mipChain=pw::BuildRGBA8ArrayMipChain(memory,resolution.x,resolution.y,layers);
+		else if((filter==Filter::LinearMipmap||filter==Filter::LinearDataMipmap)&&layers==1&&format==TextureFormat::RGBA8&&resolution.x<=2048&&resolution.y<=2048)
+			mipChain=pw::BuildRGBA8MipChain(memory,resolution.x,resolution.y,filter!=Filter::LinearDataMipmap);
+	}
+	catch(const std::exception& e)
+	{
+		SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"Mip generation fallback for {}: {}",name,e.what());
+		mipChain={};
+	}
+	if(!mipChain.levels.empty()) memory=mipChain.pixels;
+	else if(filter==Filter::TerrainMipmap)
+		SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"Terrain mip budget unavailable for {}; using base level",name);
+	const uint32_t levels=std::max(1u,static_cast<uint32_t>(mipChain.levels.size()));
 	const SDL_GPUTextureCreateInfo info = {
 	    .type = textureType,
 	    .format = sdlFormat,
@@ -1564,7 +2598,7 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 	    .width = resolution.x,
 	    .height = resolution.y,
 	    .layer_count_or_depth = layers,
-	    .num_levels = 1,
+	    .num_levels = levels,
 	    .sample_count = SDL_GPU_SAMPLECOUNT_1,
 	};
 	GpuTexture texture {SDL_CreateGPUTexture(_gpuDevice.get(), &info), {_gpuDevice.get()}};
@@ -1573,14 +2607,23 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 		SPDLOG_LOGGER_ERROR(spdlog::get("graphics"), "Failed to create texture {}: {}", name, SDL_GetError());
 		return nullptr;
 	}
-	const SDL_GPUSamplerCreateInfo samplerInfo = {
+	SDL_GPUSamplerCreateInfo samplerInfo = {
 	    .min_filter = toSdl(filter),
 	    .mag_filter = toSdl(filter),
+	    .mipmap_mode = levels>1?SDL_GPU_SAMPLERMIPMAPMODE_LINEAR:SDL_GPU_SAMPLERMIPMAPMODE_NEAREST,
 	    .address_mode_u = toSdl(wrapping),
 	    .address_mode_v = toSdl(wrapping),
 	    .address_mode_w = toSdl(wrapping),
+	    .max_anisotropy = filter==Filter::TerrainMipmap&&levels>1?4.0f:1.0f,
+	    .max_lod = static_cast<float>(levels-1),
+	    .enable_anisotropy = filter==Filter::TerrainMipmap&&levels>1,
 	};
 	GpuSampler sampler {SDL_CreateGPUSampler(_gpuDevice.get(), &samplerInfo), {_gpuDevice.get()}};
+	if(!sampler&&samplerInfo.enable_anisotropy)
+	{
+		samplerInfo.enable_anisotropy=false;samplerInfo.max_anisotropy=1.0f;
+		sampler.reset(SDL_CreateGPUSampler(_gpuDevice.get(),&samplerInfo));
+	}
 	if (!sampler)
 	{
 		SPDLOG_LOGGER_ERROR(spdlog::get("graphics"), "Failed to create sampler for {}: {}", name, SDL_GetError());
@@ -1615,11 +2658,19 @@ Texture2dUniquePtr RendererSdl3Gpu::CreateTexture2d(std::string name, std::span<
 	                               .w = resolution.x,
 	                               .h = resolution.y,
 	                               .d = 1};
+	const size_t layerStride=levels>1?mipChain.pixels.size()/layers:bytesPerLayer;
 	for (uint16_t i = 0; i < layers; ++i)
 	{
-		location.offset = i * bytesPerLayer;
-		region.layer = i;
-		SDL_UploadToGPUTexture(copyPass, &location, &region, false);
+		region.layer=i;
+		for(uint32_t level=0;level<levels;++level)
+		{
+			const auto offset=levels>1?mipChain.levels[level].offset:0;
+			location.offset=static_cast<uint32_t>(size_t(i)*layerStride+offset);
+			region.mip_level=level;
+			region.w=levels>1?mipChain.levels[level].w:resolution.x;
+			region.h=levels>1?mipChain.levels[level].h:resolution.y;
+			SDL_UploadToGPUTexture(copyPass,&location,&region,false);
+		}
 	}
 	SDL_EndGPUCopyPass(copyPass);
 	if (!SubmitUpload(commandBuffer))

@@ -41,7 +41,10 @@ class SlangCompilerTest(unittest.TestCase):
         self.assertIn("#pragma once", header)
         self.assertIn(".pitch = 36,", header)
         self.assertIn("SDL_GPU_VERTEXELEMENTFORMAT_SHORT2", header)
-        for stage, samplers, uniforms in (("Vertex", 0, 1), ("Fragment", 1, 1)):
+        # The fragment stage binds the original sky array at slot 0 and
+        # the optional procedural cloud noise (or white fallback) at slot 1.
+        # Keep the exact resource count and SPIR-V validation intact.
+        for stage, samplers, uniforms in (("Vertex", 0, 1), ("Fragment", 2, 1)):
             info = re.search(rf"k_Sky{stage}ShaderCreateInfo = .*?\{{(.*?)\}};", header, re.S)[1]
             self.assertIn(f".num_samplers = {samplers},", info)
             self.assertIn(f".num_uniform_buffers = {uniforms},", info)

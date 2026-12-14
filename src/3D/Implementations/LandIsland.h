@@ -50,9 +50,25 @@ public:
 	[[nodiscard]] const std::vector<LandBlock>& GetBlocks() const override { return _landBlocks; }
 	[[nodiscard]] const std::vector<lnd::LNDCountry>& GetCountries() const override { return _countries; }
 
-	[[nodiscard]] const graphics::Texture2d& GetAlbedoArray() const override { return *_materialArray; }
+	[[nodiscard]] const graphics::Texture2d& GetAlbedoArray() const override { return _materialArray?*_materialArray:*_pwOriginalMaterialArray; }
+	[[nodiscard]] const graphics::Texture2d& GetOriginalAlbedoArray() const override { return _pwOriginalMaterialArray?*_pwOriginalMaterialArray:GetAlbedoArray(); }
+    [[nodiscard]] unsigned PWLayerCount() const override;
+    pw::VegetationSettings* PWVegetation() override { return &_pwVegetation; }
+    [[nodiscard]] const std::vector<pw::Image>* PWVegetationAlbedo() const override {return &_pwVegetationAlbedo;}
+    bool PWSaveVegetation(std::string& error) override;
+    bool PWReloadVegetation(std::string& error) override;
+    [[nodiscard]] std::filesystem::path PWVegetationPresetDirectory() const override;
+    [[nodiscard]] uint64_t PWVegetationRevision() const override {return _pwVegetationRevision;}
+    [[nodiscard]] const std::string& PWLandscapeName() const override { return _pwLandscape; }
+    [[nodiscard]] pw::Image PWLayerImage(unsigned layer,bool original) const override;
+    [[nodiscard]] bool PWLayerReplaced(unsigned layer) const override;
+    [[nodiscard]] float PWLayerTiling(unsigned layer) const override;
+    bool PWSetLayerTiling(unsigned layer,float value,std::string& error) override;
+    bool PWChangeLayer(unsigned layer,const std::filesystem::path& source,PWLayerAction action,std::string& error) override;
 	[[nodiscard]] const graphics::Texture2d& GetBump() const override { return *_textureBumpMap; }
 	[[nodiscard]] const graphics::Texture2d& GetHeightMap() const override { return *_heightMap; }
+    [[nodiscard]] const graphics::Texture2d* PWShoreField() const override {return _pwShoreField.get();}
+    [[nodiscard]] glm::vec4 PWShoreFieldBounds() const override {return _pwShoreBounds;}
 	[[nodiscard]] const graphics::FrameBuffer& GetFootprintFramebuffer() const override { return *_footprintFrameBuffer; }
 
 	[[nodiscard]] glm::mat4 GetOrthoView() const override { return _view; }
@@ -64,9 +80,24 @@ public:
 
 private:
 	graphics::Texture2dUniquePtr _materialArray;
+	graphics::Texture2dUniquePtr _pwOriginalMaterialArray;
+    std::vector<uint16_t> _pwOriginalLayers;
+    std::vector<bool> _pwAppliedLayers;
+    std::string _pwLandscape;
+    pw::TerrainTiling _pwTiling{};
+    pw::VegetationSettings _pwVegetation{};
+    uint64_t _pwVegetationRevision=0;
+    void PWInvalidateVegetation(){static uint64_t serial=0;_pwVegetationRevision=++serial;}
+    std::vector<pw::Image> _pwVegetationAlbedo;
+    std::filesystem::path PWVegetationPath() const;
+    std::filesystem::path PWTilingPath() const;
+    std::filesystem::path PWLayerPath(unsigned layer) const;
+    graphics::Texture2dUniquePtr BuildPWArray(unsigned layer,const pw::Image* replacement,bool skip,std::vector<bool>& applied,std::vector<pw::Image>& albedoProxy) const;
 	graphics::Texture2dUniquePtr _countryLookup;
 
 	graphics::Texture2dUniquePtr _heightMap;
+    graphics::Texture2dUniquePtr _pwShoreField;
+    glm::vec4 _pwShoreBounds{};
 	graphics::Texture2dUniquePtr _textureNoiseMap;
 	graphics::Texture2dUniquePtr _textureBumpMap;
 

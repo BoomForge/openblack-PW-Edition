@@ -105,6 +105,9 @@ inline SDL_GPUFilter toSdl(Filter filter)
 	case Filter::Nearest:
 		return SDL_GPU_FILTER_NEAREST;
 	case Filter::Linear:
+	case Filter::LinearMipmap:
+	case Filter::LinearDataMipmap:
+	case Filter::TerrainMipmap:
 		return SDL_GPU_FILTER_LINEAR;
 	default:
 		assert(false);
@@ -170,6 +173,8 @@ inline SDL_GPUTextureFormat toSdl(TextureFormat format)
 		return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT;
 	case TextureFormat::RGB8UI:
 		return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UINT;
+	case TextureFormat::RGBA16F:
+		return SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
 	case TextureFormat::RGBA8:
 		return SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 	case TextureFormat::RGBA8I:
@@ -229,6 +234,8 @@ inline TextureFormat fromSdl(SDL_GPUTextureFormat format)
 		return TextureFormat::RG8UI;
 	case SDL_GPU_TEXTUREFORMAT_R8G8_SNORM:
 		return TextureFormat::RG8SNorm;
+	case SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT:
+		return TextureFormat::RGBA16F;
 	case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM:
 		return TextureFormat::RGBA8;
 	case SDL_GPU_TEXTUREFORMAT_R8G8B8A8_INT:

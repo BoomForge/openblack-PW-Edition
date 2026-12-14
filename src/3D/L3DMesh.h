@@ -113,6 +113,9 @@ public:
 private:
 	l3d::L3DMeshFlags _flags;
 	std::string _debugName;
+	std::optional<uint32_t> _pwPackIndex;
+	bool _pwCompleteModel = false;
+	std::filesystem::path _pwSourcePath;
 
 	std::unordered_map<SkinId, graphics::Texture2dUniquePtr> _skins;
 	std::vector<Footprint> _footprints; ///< If ContainsLandscapeFeature() is true
@@ -132,6 +135,12 @@ private:
 
 public:
 	[[nodiscard]] const std::string& GetDebugName() const { return _debugName; }
+	void SetPWCompleteModel(bool value) { _pwCompleteModel=value; }
+	[[nodiscard]] bool IsPWCompleteModel() const { return _pwCompleteModel; }
+	void SetPWPackIndex(uint32_t index) { _pwPackIndex = index; }
+	void SetPWSourcePath(const std::filesystem::path& path) { _pwSourcePath = path; }
+	[[nodiscard]] std::optional<uint32_t> GetPWPackIndex() const { return _pwPackIndex; }
+	[[nodiscard]] const std::filesystem::path& GetPWSourcePath() const { return _pwSourcePath; }
 	[[nodiscard]] const std::string& GetNameData() const { return _nameData; }
 
 	[[nodiscard]] uint32_t GetFlags() const { return static_cast<uint32_t>(_flags); }

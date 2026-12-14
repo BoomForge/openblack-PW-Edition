@@ -7,6 +7,8 @@
  * openblack is licensed under the GNU General Public License version 3.
  *******************************************************************************/
 
+#include <cstdlib>
+
 #include <glm/ext/vector_float2.hpp>
 #define LOCATOR_IMPLEMENTATIONS
 
@@ -23,6 +25,15 @@
 #include "Windowing/WindowingInterface.h"
 
 using namespace openblack::input;
+
+namespace
+{
+bool PWModernCamera()
+{
+	const auto* value = std::getenv("PW_CAMERA_CONTROLS");
+	return value != nullptr && value[0] == '1' && value[1] == '\0';
+}
+} // namespace
 
 GameActionMap::GameActionMap()
 {
@@ -64,11 +75,44 @@ GameActionMap::GameActionMap()
 	                             std::make_pair(static_cast<SDL_Keymod>(SDL_KMOD_CTRL), BindableActionMap::QUICK_LOAD));
 	_keyboardBindings.emplace(SDL_SCANCODE_V, BindableActionMap::PREVIOUS_LEASH);
 	_keyboardBindings.emplace(SDL_SCANCODE_B, BindableActionMap::NEXT_LEASH);
+	if (PWModernCamera())
+	{
+		_keyboardBindings.insert_or_assign(SDL_SCANCODE_W, BindableActionMap::MOVE_FORWARDS);
+		_keyboardBindings.insert_or_assign(SDL_SCANCODE_S, BindableActionMap::MOVE_BACKWARDS);
+		_keyboardBindings.insert_or_assign(SDL_SCANCODE_A, BindableActionMap::MOVE_LEFT);
+		_keyboardBindings.insert_or_assign(SDL_SCANCODE_D, BindableActionMap::MOVE_RIGHT);
+		_keyboardBindings.insert_or_assign(SDL_SCANCODE_Q, BindableActionMap::TILT_UP);
+		_keyboardBindings.insert_or_assign(SDL_SCANCODE_E, BindableActionMap::TILT_DOWN);
+		_keyboardBindings.insert_or_assign(SDL_SCANCODE_F10, BindableActionMap::SHOW_VILLAGER_DETAILS);
+		_keyboardBindings.erase(SDL_SCANCODE_LCTRL);
+		_keyboardBindings.erase(SDL_SCANCODE_RCTRL);
+		_keyboardBindings.erase(SDL_SCANCODE_LSHIFT);
+		_keyboardBindings.erase(SDL_SCANCODE_RSHIFT);
+		// Modifier state is read directly in GetBindable, not latched by keyboard events.
+		// Ctrl is now a pitch modifier, so move the conflicting save shortcut.
+		_keyboardModBindings.erase(SDL_SCANCODE_S);
+		_keyboardModBindings.emplace(SDL_SCANCODE_K,
+		                             std::make_pair(static_cast<SDL_Keymod>(SDL_KMOD_CTRL), BindableActionMap::QUICK_SAVE));
+	}
 }
 
 bool GameActionMap::GetBindable(BindableActionMap action) const
 {
-	return (static_cast<uint64_t>(_bindableMap) & static_cast<uint64_t>(action)) != 0;
+	uint64_t active = static_cast<uint64_t>(_bindableMap);
+	if (PWModernCamera())
+	{
+		const auto* keys = SDL_GetKeyboardState(nullptr);
+		if (SDL_GetKeyboardFocus() != nullptr && keys != nullptr)
+		{
+			if (keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL])
+				active |= static_cast<uint64_t>(BindableActionMap::PW_PITCH_MODIFIER);
+			if (keys[SDL_SCANCODE_LSHIFT] || keys[SDL_SCANCODE_RSHIFT])
+				active |= static_cast<uint64_t>(BindableActionMap::PW_SPEED_MODIFIER);
+		}
+		active &= ~(static_cast<uint64_t>(BindableActionMap::ROTATE_ON) |
+		            static_cast<uint64_t>(BindableActionMap::ZOOM_ON));
+	}
+	return (active & static_cast<uint64_t>(action)) != 0;
 }
 
 bool GameActionMap::GetUnbindable(UnbindableActionMap action) const
@@ -210,6 +254,41 @@ void GameActionMap::Frame()
 
 void GameActionMap::ProcessEvent(const SDL_Event& event)
 {
+	if (PWModernCamera() && event.type == SDL_EVENT_WINDOW_FOCUS_LOST)
+	{
+		_pressedKeyboardActions.clear();
+		_bindableMap = BindableActionMap::NONE;
+		_unbindableMap = UnbindableActionMap::NONE;
+		_currentMouseButtons = 0;
+		_mouseDelta = glm::ivec2(0);
+		return;
+	}
+	if (PWModernCamera() && (event.type == SDL_EVENT_KEY_DOWN || event.type == SDL_EVENT_KEY_UP))
+	{
+		// Track individual keys so releasing an arrow does not cancel a held WASD alias.
+		uint64_t before = 0;
+		for (const auto& entry : _pressedKeyboardActions)
+			before |= static_cast<uint64_t>(entry.second);
+		const auto key = event.key.scancode;
+		if (event.type == SDL_EVENT_KEY_UP)
+		{
+			_pressedKeyboardActions.erase(key);
+		}
+		else if (!event.key.repeat)
+		{
+			const auto modified = _keyboardModBindings.find(key);
+			const auto plain = _keyboardBindings.find(key);
+			if (modified != _keyboardModBindings.end() && (modified->second.first & event.key.mod) != 0)
+				_pressedKeyboardActions.insert_or_assign(key, modified->second.second);
+			else if (plain != _keyboardBindings.end())
+				_pressedKeyboardActions.insert_or_assign(key, plain->second);
+		}
+		uint64_t after = 0;
+		for (const auto& entry : _pressedKeyboardActions)
+			after |= static_cast<uint64_t>(entry.second);
+		_bindableMap = static_cast<BindableActionMap>((static_cast<uint64_t>(_bindableMap) & ~before) | after);
+		return;
+	}
 	if (event.type == SDL_EVENT_KEY_DOWN)
 	{
 		if (_keyboardModBindings.contains(event.key.scancode) &&
@@ -228,7 +307,7 @@ void GameActionMap::ProcessEvent(const SDL_Event& event)
 		}
 	}
 	// Double click will not count as a single click
-	else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && (event.button.button & SDL_BUTTON_MASK(SDL_BUTTON_LEFT)) != 0 &&
+	else if (event.type == SDL_EVENT_MOUSE_BUTTON_DOWN && event.button.button == SDL_BUTTON_LEFT &&
 	         event.button.clicks == 2)
 	{
 		_unbindableMap = static_cast<UnbindableActionMap>(static_cast<uint8_t>(_unbindableMap) |
@@ -316,7 +395,7 @@ void GameActionMap::ProcessEvent(const SDL_Event& event)
 			                                              ~static_cast<uint64_t>(_keyboardBindings[event.key.scancode]));
 		}
 	}
-	else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && (event.button.button & SDL_BUTTON_LMASK) != 0 &&
+	else if (event.type == SDL_EVENT_MOUSE_BUTTON_UP && event.button.button == SDL_BUTTON_LEFT &&
 	         event.button.clicks == 2)
 	{
 		_unbindableMap = static_cast<UnbindableActionMap>(static_cast<uint8_t>(_unbindableMap) &
@@ -349,7 +428,14 @@ void GameActionMap::ProcessEvent(const SDL_Event& event)
 	}
 	else if (event.type == SDL_EVENT_MOUSE_MOTION)
 	{
-		_mouseDelta = {event.motion.xrel, event.motion.yrel};
+		if (PWModernCamera())
+		{
+			_mouseDelta += glm::ivec2(static_cast<int>(event.motion.xrel), static_cast<int>(event.motion.yrel));
+		}
+		else
+		{
+			_mouseDelta = {event.motion.xrel, event.motion.yrel};
+		}
 	}
 }
 

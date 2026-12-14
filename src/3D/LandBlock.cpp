@@ -64,6 +64,25 @@ void LandBlock::BuildMesh(LandIslandInterface& island)
 	std::vector<LandVertex> vertices(k_VertexCount);
 
 	BuildVertexList(vertices, island);
+    // The terrain shader uses exactly these two layer IDs per corner and their blend.
+    // Preserve barycentric order even for the reversed winding of the second triangle.
+    _pwVegetationTriangles.clear();
+    _pwVegetationTriangles.reserve(vertices.size()/3);
+    for(size_t i=0;i<vertices.size();i+=3) {
+        PWVegetationTriangle t;
+        t.dry=true;
+        for(unsigned j=0;j<3;++j) {
+            const auto& v=vertices[i+j];
+            const unsigned k=v.weight.x>0.5f?0u:(v.weight.y>0.5f?1u:2u);
+            t.positions[k]=v.position;
+            t.coastAlpha[k]=v.waterAlpha;
+            t.first[j]=vertices[i].firstMaterialID[j];
+            t.second[j]=vertices[i].secondMaterialID[j];
+            t.blend[j]=vertices[i].materialBlendCoefficient[j];
+            t.dry=t.dry&&v.waterAlpha>=0.999f;
+        }
+        _pwVegetationTriangles.push_back(t);
+    }
 
 	auto vertexBuffer = Locator::rendererInterface::value().CreateVertexBuffer(
 	    "LandBlock", {reinterpret_cast<const uint8_t*>(vertices.data()), vertices.size() * sizeof(vertices[0])}, decl);
