@@ -101,6 +101,13 @@ struct EngineConfig
     float pwFoamTextureScale {12.0f},pwFoamFlow {0.65f};
     uint32_t pwFoamReload {0};
     std::string pwFoamTextureStatus;
+    bool pwWeatherEnabled {false},pwWeatherAutomatic {false};
+    int pwWeatherPreset {1},pwWeatherSeed {1741};
+    float pwWeatherTransition {12.0f},pwWeatherInterval {60.0f},pwCloudOpacity {0.85f},pwCloudAltitude {220.0f},pwCloudScale {850.0f},pwCloudSpeed {1.0f},pwWeatherWindAngle {40.0f};
+    uint32_t pwWeatherApplyNow {0};
+    int pwWeatherCurrentTarget {1};
+    float pwWeatherCoverage {0},pwWeatherRain {0},pwWeatherWind {0};
+    bool pwWeatherCloudReady {false};
 	float pwContrast {0.18f};
 	int pwShadowQuality {1}; // 0 off, 1 512, 2 1024, 3 2048
 	float pwShadowStrength {0.62f};
@@ -137,7 +144,7 @@ inline EngineConfig PWRenderConfig(const EngineConfig& live)
     effective.pwTerrainTextureScale=1;effective.pwTerrainBumpScale=1;effective.pwTerrainDetailScale=10;
     effective.pwTerrainBumpAmount=1;effective.pwTerrainDetailAmount=1;
     effective.pwSaturation=0;effective.pwTemperature=0;effective.pwVignette=0;effective.pwDistanceDOF=0;
-    effective.pwShoreFoam=false;
+    effective.pwShoreFoam=false;effective.pwWeatherEnabled=false;
     effective.pwContrast=0;effective.pwShadowQuality=0;effective.pwShadowDebug=false;
     return effective;
 }

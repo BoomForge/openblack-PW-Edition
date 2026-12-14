@@ -52,6 +52,17 @@
     X(bool,pwFoamUseOverride,0,1) \
     X(float,pwFoamTextureScale,3,40) \
     X(float,pwFoamFlow,0,2) \
+    X(bool,pwWeatherEnabled,0,1) \
+    X(bool,pwWeatherAutomatic,0,1) \
+    X(int,pwWeatherPreset,0,5) \
+    X(int,pwWeatherSeed,0,65535) \
+    X(float,pwWeatherTransition,1,120) \
+    X(float,pwWeatherInterval,15,600) \
+    X(float,pwCloudOpacity,0,1) \
+    X(float,pwCloudAltitude,80,800) \
+    X(float,pwCloudScale,200,2400) \
+    X(float,pwCloudSpeed,0,4) \
+    X(float,pwWeatherWindAngle,0,360) \
     X(float,pwContrast,-1,1) \
     X(int,pwShadowQuality,0,4) \
     X(float,pwShadowStrength,0,1) \

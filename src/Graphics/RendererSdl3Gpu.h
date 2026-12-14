@@ -17,6 +17,7 @@
 
 #include "Graphics/RendererInterface.h"
 #include "Resources/PWVegetation.h"
+#include "Resources/PWWeather.h"
 
 #if !defined(LOCATOR_IMPLEMENTATIONS)
 #error "Locator interface implementations should only be included in Locator.cpp, use interface instead."
@@ -148,6 +149,14 @@ private:
     uint32_t _pwFoamReload=0;
     bool _pwFoamAttempted=false,_pwFoamOverride=false;
     void PrepareFoamTexture() noexcept;
+    Texture2dUniquePtr _pwCloudNoise;
+    bool _pwCloudAttempted=false;
+    pw::WeatherController _pwWeather;
+    double _pwWeatherLastTime=0;
+    glm::vec2 _pwCloudOffset{0};
+    uint32_t _pwWeatherApplyNow=0;
+    void UpdateWeather() noexcept;
+    float WeatherLight() const noexcept;
 	SDL_GPUTexture* _depthStencil {};
 	bool _depthSampleable {};
 	SDL_GPUGraphicsPipeline* _postPipeline {};

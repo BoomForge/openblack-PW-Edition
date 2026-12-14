@@ -40,6 +40,7 @@
 #include "ECS/Systems/LivingActionSystemInterface.h"
 #include "EngineConfig.h"
 #include "Resources/PWVisualSettings.h"
+#include "Resources/PWWeather.h"
 #include "FileSystem/FileSystemInterface.h"
 #include "Game.h"
 #include "Graphics/RendererInterface.h"
@@ -583,7 +584,7 @@ bool Gui::ShowMenu() noexcept
 				graphics.pwTerrainLight=aa?(wide?0.85f:0.55f):0; graphics.pwCoastalAOProtection=true;
 				graphics.pwContrast=aa?(wide?0.30f:0.18f):0;
 				graphics.pwShadowQuality=ao>0?(wide?2:1):0;
-                if(!aa||ao<=0)graphics.pwShoreFoam=false;
+                if(!aa||ao<=0){graphics.pwShoreFoam=false;graphics.pwWeatherEnabled=false;}
 				graphics.pwShadowStrength=wide?0.72f:0.62f;
 				graphics.pwShadowRange=wide?280.0f:220.0f;
 				graphics.pwShadowSoftness=1.35f; graphics.pwShadowBiasScale=1.0f;
@@ -668,6 +669,25 @@ bool Gui::ShowMenu() noexcept
 			edited |= ImGui::SliderFloat("Material specular", &graphics.pwPBRSpecular, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Terrain directional lighting", &graphics.pwTerrainLight, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::Checkbox("Protect shoreline from AO", &graphics.pwCoastalAOProtection);
+            if(ImGui::BeginMenu("Dynamic weather")){
+                edited |= ImGui::Checkbox("Enable dynamic weather",&graphics.pwWeatherEnabled);
+                edited |= ImGui::Checkbox("Automatic weather cycle",&graphics.pwWeatherAutomatic);
+                edited |= ImGui::Combo("Weather preset / starting state",&graphics.pwWeatherPreset,pw::kWeatherNames.data(),int(pw::kWeatherNames.size()));
+                edited |= ImGui::SliderFloat("Transition seconds",&graphics.pwWeatherTransition,1,120,"%.1f");
+                edited |= ImGui::SliderFloat("Automatic hold seconds",&graphics.pwWeatherInterval,15,600,"%.0f");
+                edited |= ImGui::SliderInt("Weather seed",&graphics.pwWeatherSeed,0,65535);
+                if(ImGui::Button("Apply target immediately"))++graphics.pwWeatherApplyNow;
+                edited |= ImGui::SliderFloat("Cloud opacity",&graphics.pwCloudOpacity,0,1,"%.2f");
+                edited |= ImGui::SliderFloat("Cloud altitude",&graphics.pwCloudAltitude,80,800,"%.0f");
+                edited |= ImGui::SliderFloat("Cloud scale",&graphics.pwCloudScale,200,2400,"%.0f");
+                edited |= ImGui::SliderFloat("Cloud movement",&graphics.pwCloudSpeed,0,4,"%.2f");
+                edited |= ImGui::SliderFloat("Wind direction",&graphics.pwWeatherWindAngle,0,360,"%.0f deg");
+                ImGui::Text("Target: %s",pw::kWeatherNames[std::clamp(graphics.pwWeatherCurrentTarget,0,5)]);
+                ImGui::Text("Clouds %.0f%% | wind %.0f%% | rain state %.0f%%",graphics.pwWeatherCoverage*100,graphics.pwWeatherWind*100,graphics.pwWeatherRain*100);
+                ImGui::TextWrapped("%s",graphics.pwWeatherCloudReady?"Procedural cloud field ready":"Cloud field not loaded");
+                ImGui::TextWrapped("Preview: clouds, lighting, haze, foam flow and grass wind. Rain and storm presets do not yet render precipitation or lightning. Save as Custom to retain.");
+                ImGui::EndMenu();
+            }
             if(ImGui::BeginMenu("Water / shoreline foam")){
                 edited |= ImGui::Checkbox("Enable shoreline foam",&graphics.pwShoreFoam);
                 edited |= ImGui::SliderFloat("Foam intensity",&graphics.pwFoamIntensity,0,1,"%.2f");

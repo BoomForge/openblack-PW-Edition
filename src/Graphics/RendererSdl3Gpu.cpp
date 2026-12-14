@@ -697,8 +697,44 @@ void RendererSdl3Gpu::PrepareFoamTexture() noexcept
     }catch(const std::exception& e){_pwFoamTexture.reset();cfg.pwFoamTextureStatus=e.what();}
 }
 
+float RendererSdl3Gpu::WeatherLight() const noexcept
+{
+    return _pwWeather.active?1.0f-0.55f*_pwWeather.sample.darkness:1.0f;
+}
+void RendererSdl3Gpu::UpdateWeather() noexcept
+{
+    auto& cfg=Locator::config::value();
+    const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float dt=_pwWeatherLastTime>0?float(std::clamp(now-_pwWeatherLastTime,0.0,0.25)):0.0f;
+    _pwWeatherLastTime=now;
+    const bool enabled=cfg.pwWeatherEnabled&&!cfg.pwOriginalComparison;
+    if(enabled&&!_pwCloudAttempted){
+        _pwCloudAttempted=true;
+        try {
+            auto pixels=pw::BuildCloudNoise();
+            _pwCloudNoise=CreateTexture2d("PW periodic cloud noise",pixels,{256,256},1,
+                TextureFormat::RGBA8,Wrapping::Repeat,Filter::LinearDataMipmap);
+        }catch(const std::exception& e){
+            SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"PW cloud texture unavailable: {}",e.what());
+        }
+    }
+    _pwWeather.Update(dt,enabled,cfg.pwWeatherAutomatic,cfg.pwWeatherPreset,uint32_t(cfg.pwWeatherSeed),
+        cfg.pwWeatherTransition,cfg.pwWeatherInterval);
+    if(cfg.pwWeatherApplyNow!=_pwWeatherApplyNow){_pwWeatherApplyNow=cfg.pwWeatherApplyNow;_pwWeather.Advance(cfg.pwWeatherTransition);}
+    const float angle=cfg.pwWeatherWindAngle*0.0174532925f;
+    if(enabled){
+        const float rate=dt*cfg.pwCloudSpeed*(0.0015f+0.007f*_pwWeather.sample.wind);
+        _pwCloudOffset+=glm::vec2(std::cos(angle),std::sin(angle))*rate;
+        _pwCloudOffset=glm::vec2(_pwCloudOffset.x-std::floor(_pwCloudOffset.x),_pwCloudOffset.y-std::floor(_pwCloudOffset.y));
+    }
+    cfg.pwWeatherCurrentTarget=_pwWeather.target;
+    cfg.pwWeatherCoverage=_pwWeather.sample.coverage;cfg.pwWeatherWind=_pwWeather.sample.wind;cfg.pwWeatherRain=_pwWeather.sample.rain;
+    cfg.pwWeatherCloudReady=bool(_pwCloudNoise);
+}
+
 void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 {
+    UpdateWeather();
     if(drawDesc.drawWater)PrepareFoamTexture();
 	auto& profiler = Locator::profiler::value();
 
@@ -865,13 +901,13 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	const auto config=PWRenderConfig(Locator::config::value());
 	const float ao=_depthSampleable?std::clamp(config.pwContactAO,0.0f,1.0f):0.0f;
 	const float dof=_depthSampleable?std::clamp(config.pwDistanceDOF,0.0f,1.0f):0.0f;
-	const float haze=_depthSampleable?std::clamp(config.pwHaze,0.0f,1.0f):0.0f;
+	const float haze=_depthSampleable?std::clamp(config.pwHaze+(_pwWeather.active?0.48f*_pwWeather.sample.fog:0.0f),0.0f,1.0f):0.0f;
 	const float grade=std::clamp(config.pwColorGrade,0.0f,1.0f);
 	const float glow=std::clamp(config.pwGlow,0.0f,1.0f);
 	const float contrast=std::clamp(config.pwContrast,-1.0f,1.0f);
 	const float sky=Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f;
 	const unsigned shadowSize=pw::ShadowMapSize(config.pwShadowQuality);
-	float shadowStrength=std::clamp(config.pwShadowStrength,0.0f,1.0f)*pw::ShadowDayStrength(sky);
+	float shadowStrength=std::clamp(config.pwShadowStrength,0.0f,1.0f)*pw::ShadowDayStrength(sky)*WeatherLight();
 	glm::mat4 lightViewProjection(1.0f);
 	float shadowBias=0.0f, shadowGradientLimit=0.0f, shadowFallbackBias=0.0f, shadowTransition=0.0f;
 	bool shadowReady=false;
@@ -958,7 +994,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		const std::array<glm::vec4,19> settings{{
 		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
 		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
-		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
+		    {haze,std::clamp(config.pwHazeDistance*(_pwWeather.active?1.0f-0.58f*_pwWeather.sample.fog:1.0f),50.0f,2000.0f),grade,glow},
 		    {Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f,config.pwWideAO?1.0f:0.0f,hdr?1.0f:0.0f,std::clamp(config.pwExposure,-2.0f,2.0f)},
 		    {inverseView[0].y,inverseView[1].y,inverseView[2].y,inverseView[3].y},
 		    {proj[0][0],proj[1][1],config.pwCoastalAOProtection?1.0f:0.0f,mainDesc.drawWater?1.0f:0.0f},
@@ -1123,14 +1159,14 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 				glm::mat4 viewProjection;
 			};
 			const WaterCamera waterCamera {view, viewProj};
-			const float skyType = Locator::skySystem::value().GetCurrentSkyType();
+			const float skyType = Locator::skySystem::value().GetCurrentSkyType()*WeatherLight();
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, &waterCamera, sizeof(waterCamera));
 			const float time=static_cast<float>(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),4096.0));
             const std::array<glm::vec4,4> waterSettings{{
                 {skyType,shore?std::clamp(config.pwFoamIntensity,0.0f,1.0f):0.0f,std::clamp(config.pwFoamWidth,3.0f,16.0f),time},
                 shore?island->PWShoreFieldBounds():glm::vec4(0),
                 {std::clamp(config.pwFoamSpeed,0.0f,2.0f),std::clamp(config.pwFoamBreakup,0.0f,1.0f),std::clamp(config.pwFoamWash,0.0f,1.0f),0},
-                {textured?1.0f:0.0f,std::clamp(config.pwFoamTextureScale,3.0f,40.0f),std::clamp(config.pwFoamFlow,0.0f,2.0f),float(foamTexture.resolution.x)}
+                {textured?1.0f:0.0f,std::clamp(config.pwFoamTextureScale,3.0f,40.0f),std::clamp(config.pwFoamFlow*(_pwWeather.active?1.0f+0.65f*_pwWeather.sample.wind:1.0f),0.0f,2.0f),float(foamTexture.resolution.x)}
             }};
             SDL_PushGPUFragmentUniformData(commandBuffer,0,waterSettings.data(),sizeof(waterSettings));
 			DrawGeometry(renderPass, pipelines.water, ocean.GetMesh());
@@ -1162,7 +1198,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 			const std::array<glm::mat4, 2> cameraData {view, viewProj};
 			const float softness=std::clamp(materialConfig.pwTerrainSoftness,0.0f,1.0f);
-			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness)*materialConfig.pwTerrainBumpAmount,
+			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness)*materialConfig.pwTerrainBumpAmount,
 			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness)*materialConfig.pwTerrainDetailAmount, shadow?0.0f:materialConfig.pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
 			std::array<glm::vec4,75> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0},
@@ -1308,7 +1344,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
                         const MeshCamera batchData{viewProj,glm::vec4(extent.minimum,extent.maximum),
                             {_pwGrassOffset+batch.first,_pwGrassSwayOffset+batch.first,1,_pwGrassTintOffset+batch.first}};
                         SDL_PushGPUVertexUniformData(commandBuffer,0,&batchData,sizeof(batchData));
-                        const std::array<glm::vec4,3> settings{{{Locator::skySystem::value().GetCurrentSkyType(),0.30f,config.pwSoftLighting,0.0f},
+                        const std::array<glm::vec4,3> settings{{{Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(),0.30f,config.pwSoftLighting,0.0f},
                             {camera.GetOrigin(Camera::Interpolation::Current),0.0f},{0,0,1,asset.luma}}};
                         SDL_PushGPUFragmentUniformData(commandBuffer,0,settings.data(),sizeof(settings));
                         DrawGeometry(renderPass,pipelines.vegetation.at(1),*asset.geometry,batch.count);
@@ -1776,7 +1812,8 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
     for(unsigned k=0;k<3;++k){
         _pwGrassBatches[k].first=static_cast<uint32_t>(grassSway.size());
         _pwGrassBatches[k].count=static_cast<uint32_t>(batches[k].size());
-        for(const auto& instance:batches[k]){matrices.push_back(instance.matrix);auto sway=instance.sway;sway.z=windTime;grassSway.push_back(sway);grassTint.push_back(instance.tint);}
+        for(const auto& instance:batches[k]){matrices.push_back(instance.matrix);auto sway=instance.sway;sway.z=windTime;
+            if(_pwWeather.active){const float gust=1.0f+1.1f*_pwWeather.sample.wind;sway.x*=gust;sway.y*=gust;}grassSway.push_back(sway);grassTint.push_back(instance.tint);}
     }
     _pwGrassCount=static_cast<uint32_t>(grassSway.size());
     liveConfig.pwVegetationInstances=_pwGrassCount;
@@ -1846,10 +1883,20 @@ void RendererSdl3Gpu::DrawSky(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURender
 {
 	const auto& sky = Locator::skySystem::value();
 	const auto viewProjection = camera.GetViewProjectionMatrix(Camera::Interpolation::Current);
-	const std::array<float, 2> skyData {sky.GetCurrentSkyType(), Locator::config::value().skyAlignment + 1.0f};
-	const auto& texture = sky.GetTexture();
-	const SDL_GPUTextureSamplerBinding binding {toSdl(texture.handle), toSdl(texture.samplerHandle)};
-	SDL_BindGPUFragmentSamplers(renderPass, 0, &binding, 1);
+	const auto& cfg=Locator::config::value();
+    const bool clouds=_pwWeather.active&&cfg.pwWeatherEnabled&&!cfg.pwOriginalComparison&&bool(_pwCloudNoise);
+    const auto sample=clouds?_pwWeather.sample:pw::WeatherSample{};
+    const std::array<glm::vec4,4> skyData{{
+        {sky.GetCurrentSkyType(),cfg.skyAlignment+1.0f,clouds?cfg.pwCloudOpacity:0.0f,sample.coverage},
+        {camera.GetOrigin(Camera::Interpolation::Current),cfg.pwCloudAltitude},
+        {_pwCloudOffset.x,_pwCloudOffset.y,cfg.pwCloudScale,sample.darkness},
+        {sample.fog,0,0,0}
+    }};
+    const auto& texture=sky.GetTexture();
+    const auto& cloudTexture=clouds?*_pwCloudNoise:*_whiteTexture;
+    const SDL_GPUTextureSamplerBinding bindings[2]{{toSdl(texture.handle),toSdl(texture.samplerHandle)},
+        {toSdl(cloudTexture.handle),toSdl(cloudTexture.samplerHandle)}};
+    SDL_BindGPUFragmentSamplers(renderPass,0,bindings,2);
 	SDL_PushGPUVertexUniformData(commandBuffer, 0, &viewProjection, sizeof(viewProjection));
 	SDL_PushGPUFragmentUniformData(commandBuffer, 0, skyData.data(), sizeof(skyData));
 	DrawGeometry(renderPass, pipeline, sky.GetMesh().GetSubMeshes()[0]->GetMesh());
@@ -1971,7 +2018,7 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			    {toSdl(material->handle),toSdl(material->samplerHandle)}};
 			SDL_BindGPUFragmentSamplers(renderPass,0,bindings,2);
 			const float threshold=primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f;
-			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType(),
+			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(),
 			                          shadow&&cutout?std::max(0.25f,threshold):threshold,
 			                          shadow?0.0f:config.pwSoftLighting,
 			                          shadow?0.0f:config.pwSurfaceRelief};
