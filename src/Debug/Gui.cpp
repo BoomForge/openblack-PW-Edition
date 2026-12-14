@@ -583,6 +583,7 @@ bool Gui::ShowMenu() noexcept
 				graphics.pwTerrainLight=aa?(wide?0.85f:0.55f):0; graphics.pwCoastalAOProtection=true;
 				graphics.pwContrast=aa?(wide?0.30f:0.18f):0;
 				graphics.pwShadowQuality=ao>0?(wide?2:1):0;
+                if(!aa||ao<=0)graphics.pwShoreFoam=false;
 				graphics.pwShadowStrength=wide?0.72f:0.62f;
 				graphics.pwShadowRange=wide?280.0f:220.0f;
 				graphics.pwShadowSoftness=1.35f; graphics.pwShadowBiasScale=1.0f;
@@ -667,6 +668,16 @@ bool Gui::ShowMenu() noexcept
 			edited |= ImGui::SliderFloat("Material specular", &graphics.pwPBRSpecular, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Terrain directional lighting", &graphics.pwTerrainLight, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::Checkbox("Protect shoreline from AO", &graphics.pwCoastalAOProtection);
+            if(ImGui::BeginMenu("Water / shoreline foam")){
+                edited |= ImGui::Checkbox("Enable shoreline foam",&graphics.pwShoreFoam);
+                edited |= ImGui::SliderFloat("Foam intensity",&graphics.pwFoamIntensity,0,1,"%.2f");
+                edited |= ImGui::SliderFloat("Foam width (world units)",&graphics.pwFoamWidth,3,16,"%.1f");
+                edited |= ImGui::SliderFloat("Animation speed",&graphics.pwFoamSpeed,0,2,"%.2f");
+                edited |= ImGui::SliderFloat("Edge breakup",&graphics.pwFoamBreakup,0,1,"%.2f");
+                edited |= ImGui::SliderFloat("Wave wash / sea foam",&graphics.pwFoamWash,0,1,"%.2f");
+                ImGui::TextWrapped("Animated terrain-coast foam. No extra geometry or passes. Save as Custom to retain. Object intersection foam is not included.");
+                ImGui::EndMenu();
+            }
 			ImGui::TextWrapped("HDR uses a floating-point scene target where supported. Surface relief is estimated from colour, not a true normal map. AO/haze require sampleable depth.");
 			if(edited){graphics.pwVisualPreset=8;visualStatus="Custom (unsaved) — use Save as Custom";}
 			ImGui::EndMenu();

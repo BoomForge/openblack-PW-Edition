@@ -42,6 +42,12 @@
     X(float,pwDOFStart,50,1500) \
     X(float,pwDOFRange,100,2000) \
     X(bool,pwCoastalAOProtection,0,1) \
+    X(bool,pwShoreFoam,0,1) \
+    X(float,pwFoamIntensity,0,1) \
+    X(float,pwFoamWidth,3,16) \
+    X(float,pwFoamSpeed,0,2) \
+    X(float,pwFoamBreakup,0,1) \
+    X(float,pwFoamWash,0,1) \
     X(float,pwContrast,-1,1) \
     X(int,pwShadowQuality,0,4) \
     X(float,pwShadowStrength,0,1) \

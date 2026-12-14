@@ -41,7 +41,8 @@ Deterministic terrain-aware scatter, grass-only material/slope/height filtering,
 ## R04 — Vegetation motion and lighting (Planned)
 Wind with coherent gusts, separate trunk stability and leaf motion, optional foliage transmission, alpha-safe material and shadow matching, preserve remastered UVs and silhouettes. Keep deformation GPU-side and scalable. Acceptance: vegetation visibly alive, no swimming textures or mismatched shadow motion, disabled fallback.
 
-## R05 — Water and shoreline (Planned)
+## R05 — Water and shoreline (In progress; owner reprioritised)
+R05-P1 source preview: cached terrain coastal-alpha contour distance field, optional animated water shader foam, broken shoreline and wash/bubbles, five persistent controls, no extra geometry/pass. CI/runtime pending. Legacy plane lacks true bathymetry; object intersections and crest foam deferred until profiled. Owner minimum 60 FPS; verify incremental frame cost before acceptance.
 Improve wave normals, Fresnel/reflection, shallow-water colour and smooth shoreline/foam; avoid costly mandatory refraction/reflection passes. Coordinate with R02. Acceptance: no hard coast seams, underwater/above-water transition, reflections stable, configurable cost.
 
 ## R06 — Terrain materials and detail (Planned)

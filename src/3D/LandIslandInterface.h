@@ -86,6 +86,8 @@ public:
 	}
 	[[nodiscard]] virtual const graphics::Texture2d& GetBump() const = 0;
 	[[nodiscard]] virtual const graphics::Texture2d& GetHeightMap() const = 0;
+    [[nodiscard]] virtual const graphics::Texture2d* PWShoreField() const {return nullptr;}
+    [[nodiscard]] virtual glm::vec4 PWShoreFieldBounds() const {return glm::vec4(0);}
 	[[nodiscard]] virtual const graphics::FrameBuffer& GetFootprintFramebuffer() const = 0;
 
 	[[nodiscard]] virtual U16Extent2 GetIndexExtent() const = 0;

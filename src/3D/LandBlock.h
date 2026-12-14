@@ -57,6 +57,7 @@ struct PWVegetationTriangle
 {
     std::array<glm::vec3,3> positions{};
     std::array<uint8_t,3> first{},second{},blend{};
+    std::array<float,3> coastAlpha{};
     bool dry=false;
 };
 class LandIslandInterface;

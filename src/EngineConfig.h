@@ -95,6 +95,8 @@ struct EngineConfig
 	float pwDOFRange {650.0f};
 	int pwVisualPreset {2}; // dropdown selection, 8 = custom
 	bool pwCoastalAOProtection {true};
+    bool pwShoreFoam {false}; // Opt-in while GPU appearance/performance is validated.
+    float pwFoamIntensity {0.75f},pwFoamWidth {8.0f},pwFoamSpeed {0.8f},pwFoamBreakup {0.65f},pwFoamWash {0.55f};
 	float pwContrast {0.18f};
 	int pwShadowQuality {1}; // 0 off, 1 512, 2 1024, 3 2048
 	float pwShadowStrength {0.62f};
@@ -131,6 +133,7 @@ inline EngineConfig PWRenderConfig(const EngineConfig& live)
     effective.pwTerrainTextureScale=1;effective.pwTerrainBumpScale=1;effective.pwTerrainDetailScale=10;
     effective.pwTerrainBumpAmount=1;effective.pwTerrainDetailAmount=1;
     effective.pwSaturation=0;effective.pwTemperature=0;effective.pwVignette=0;effective.pwDistanceDOF=0;
+    effective.pwShoreFoam=false;
     effective.pwContrast=0;effective.pwShadowQuality=0;effective.pwShadowDebug=false;
     return effective;
 }

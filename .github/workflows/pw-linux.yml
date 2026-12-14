@@ -85,6 +85,8 @@ jobs:
           /tmp/pw-terrain-tiling-test
           g++-14 -std=c++20 -Isrc pw-linux/test_vegetation.cpp -o /tmp/pw-vegetation-test
           /tmp/pw-vegetation-test
+          g++-14 -std=c++20 -Isrc pw-linux/test_shore_foam.cpp -o /tmp/pw-shore-foam-test
+          /tmp/pw-shore-foam-test
           g++-14 -std=c++17 -Isrc pw-linux/test_quit_policy.cpp -o /tmp/pw-quit-policy-test
           /tmp/pw-quit-policy-test
       - name: Configure and restore dependencies

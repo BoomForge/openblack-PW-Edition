@@ -12,6 +12,7 @@
 
 #include "LandIsland.h"
 #include "Resources/PWTextureOverrides.h"
+#include "Resources/PWShoreFoam.h"
 
 #include <cstring>
 #include <algorithm>
@@ -181,6 +182,35 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
 	{
 		block.BuildMesh(*this);
 	}
+    // The legacy terrain has no true negative bathymetry. Derive the coast from
+    // the same triangle alpha values used by the actual terrain renderer.
+    _pwShoreField.reset();_pwShoreBounds=glm::vec4(0);
+    try {
+        std::vector<pw::GrassSegment> edges;
+        for(const auto& block:_landBlocks){
+            const auto map=block.GetMapPosition();
+            for(const auto& t:block.PWVegetationTriangles()){
+                if(t.dry)continue;
+                std::array<pw::GrassPoint,3> points{};
+                for(unsigned k=0;k<3;++k)points[k]={t.positions[k].x+map.x,t.positions[k].z+map.y};
+                pw::GrassSegment edge;
+                if(pw::GrassContour(points,t.coastAlpha,0.5f,edge)&&edge.a!=edge.b)edges.push_back(edge);
+            }
+        }
+        if(!edges.empty()){
+            auto field=pw::BuildShoreField({_extentMin.x,_extentMin.y},{_extentMax.x,_extentMax.y},edges);
+            if(!field.pixels.empty()){
+                auto texture=renderer.CreateTexture2d("PW Shoreline Distance",field.pixels,
+                    glm::u16vec2(field.width,field.height),1,TextureFormat::R8,Wrapping::ClampEdge,Filter::Linear);
+                if(texture){
+                    _pwShoreBounds={field.origin[0],field.origin[1],field.width*pw::kShorePixel,field.height*pw::kShorePixel};
+                    _pwShoreField=std::move(texture);
+                }
+            }
+        }
+    }catch(const std::exception& ex){
+        SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW shoreline foam unavailable: {}",ex.what());
+    }
 }
 
 float LandIsland::GetHeightAt(glm::vec2 vec) const

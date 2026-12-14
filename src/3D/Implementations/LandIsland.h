@@ -67,6 +67,8 @@ public:
     bool PWChangeLayer(unsigned layer,const std::filesystem::path& source,PWLayerAction action,std::string& error) override;
 	[[nodiscard]] const graphics::Texture2d& GetBump() const override { return *_textureBumpMap; }
 	[[nodiscard]] const graphics::Texture2d& GetHeightMap() const override { return *_heightMap; }
+    [[nodiscard]] const graphics::Texture2d* PWShoreField() const override {return _pwShoreField.get();}
+    [[nodiscard]] glm::vec4 PWShoreFieldBounds() const override {return _pwShoreBounds;}
 	[[nodiscard]] const graphics::FrameBuffer& GetFootprintFramebuffer() const override { return *_footprintFrameBuffer; }
 
 	[[nodiscard]] glm::mat4 GetOrthoView() const override { return _view; }
@@ -94,6 +96,8 @@ private:
 	graphics::Texture2dUniquePtr _countryLookup;
 
 	graphics::Texture2dUniquePtr _heightMap;
+    graphics::Texture2dUniquePtr _pwShoreField;
+    glm::vec4 _pwShoreBounds{};
 	graphics::Texture2dUniquePtr _textureNoiseMap;
 	graphics::Texture2dUniquePtr _textureBumpMap;
 

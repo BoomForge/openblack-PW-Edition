@@ -75,6 +75,7 @@ void LandBlock::BuildMesh(LandIslandInterface& island)
             const auto& v=vertices[i+j];
             const unsigned k=v.weight.x>0.5f?0u:(v.weight.y>0.5f?1u:2u);
             t.positions[k]=v.position;
+            t.coastAlpha[k]=v.waterAlpha;
             t.first[j]=vertices[i].firstMaterialID[j];
             t.second[j]=vertices[i].secondMaterialID[j];
             t.blend[j]=vertices[i].materialBlendCoefficient[j];
