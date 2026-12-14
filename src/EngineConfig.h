@@ -68,6 +68,8 @@ struct EngineConfig
 	bool pwPostAA {true};
     bool pwFinalSceneAA {true};
     float pwFinalAAStrength {1.0f};
+    bool pwAAEdgeDebug {false}; // Session-only diagnostic; never persisted.
+    int pwAAActiveMode {0}; // 0 off, 1 legacy, 2 final, 3 requested but unavailable.
 	float pwContactAO {0.45f};
 	float pwSoftLighting {0.75f};
     bool pwGroundTrees {true},pwCleanFoliage {true};

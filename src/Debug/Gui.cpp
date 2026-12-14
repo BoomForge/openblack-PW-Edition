@@ -637,8 +637,13 @@ bool Gui::ShowMenu() noexcept
 			edited |= ImGui::Checkbox("Edge anti-aliasing", &graphics.pwPostAA);
             if(graphics.pwPostAA){
                 edited |= ImGui::Checkbox("Final scene geometry AA",&graphics.pwFinalSceneAA);
-                if(graphics.pwFinalSceneAA)edited |= ImGui::SliderFloat("Geometry edge strength",&graphics.pwFinalAAStrength,0,1,"%.2f");
-                ImGui::TextWrapped("Final AA smooths opaque geometry and post-effect outlines before the UI. Disable final AA to use legacy FXAA.");
+                if(graphics.pwFinalSceneAA){
+                    edited |= ImGui::SliderFloat("Geometry edge strength",&graphics.pwFinalAAStrength,0,1,"%.2f");
+                    ImGui::Checkbox("Show AA edge detection",&graphics.pwAAEdgeDebug);
+                }
+                const char* activeAA[]={"Off / original","Legacy FXAA (early)","Final scene AA (after lighting)","Requested but unavailable"};
+                ImGui::TextWrapped("Active AA: %s",activeAA[std::clamp(graphics.pwAAActiveMode,0,3)]);
+                ImGui::TextWrapped("Edge diagnostic: red = staircase corners, green = directional/subpixel correction. Black = below contrast threshold. Applies before UI and capture. Disable final AA for legacy comparison.");
             }
 			edited |= ImGui::SliderFloat("Contact ambient occlusion", &graphics.pwContactAO, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::Checkbox("Wide AO (extra depth samples)", &graphics.pwWideAO);

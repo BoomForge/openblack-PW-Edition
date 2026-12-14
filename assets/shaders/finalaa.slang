@@ -1,7 +1,7 @@
 // Final native-resolution spatial AA, after lighting and before UI.
 struct Vertex { float2 position; }
 struct VOut { float4 position : SV_Position; }
-struct AASettings { float4 values; } // inverse size, strength, spare
+struct AASettings { float4 values; } // inverse size, strength, edge diagnostic
 [[vk::binding(0, 2)]] Sampler2D finishedScene;
 [[vk::binding(0, 3)]] ConstantBuffer<AASettings> settings;
 [shader("vertex")]
@@ -10,12 +10,17 @@ float3 readColor(float2 uv) { return finishedScene.SampleLevel(saturate(uv),0).r
 [shader("fragment")]
 float4 fragmentMain(VOut input) : SV_Target {
     float2 px=settings.values.xy,uv=input.position.xy*px;
+    float strength=saturate(settings.values.z);
+    bool debug=settings.values.w>0.5;
+    if(strength<=0.001&&!debug)return float4(readColor(uv),1);
     float3 m=readColor(uv),n=readColor(uv-float2(0,px.y)),s=readColor(uv+float2(0,px.y));
     float3 w=readColor(uv-float2(px.x,0)),e=readColor(uv+float2(px.x,0));
     float3 lo=min(m,min(min(n,s),min(w,e))),hi=max(m,max(max(n,s),max(w,e)));
     float3 span=hi-lo;
     float range=max(span.r,max(span.g,span.b));
-    if(range<max(0.025,0.075*max(hi.r,max(hi.g,hi.b))))return float4(m,1);
+    // Use a lower absolute threshold in deep shade: dark trunks against dark foliage
+    // are important silhouettes too. Relative threshold still rejects flat areas.
+    if(range<max(0.012,0.055*max(hi.r,max(hi.g,hi.b))))return float4(debug?float3(0,0,0):m,1);
     float3 nw=readColor(uv+px*float2(-1,-1)),ne=readColor(uv+px*float2(1,-1));
     float3 sw=readColor(uv+px*float2(-1,1)),se=readColor(uv+px*float2(1,1));
     float3 axis=float3(0.299,0.587,0.114);
@@ -51,6 +56,26 @@ float4 fragmentMain(VOut input) : SV_Target {
     float localRange=max(max(lm,max(max(ln,ls),max(lw,le)))-min(lm,min(min(ln,ls),min(lw,le))),0.001);
     float sub=saturate(abs(average-lm)/localRange);
     sub=sub*sub*(3.0-2.0*sub);
-    float offset=max(edgeOffset,0.5*sub*sub)*saturate(settings.values.z);
-    return float4(readColor(uv+normal*min(offset,0.5)),1);
+    // Do not square the subpixel term a second time. That left short staircase
+    // edges almost unchanged even at full strength.
+    float offset=max(edgeOffset,0.65*sub)*strength;
+    float3 filtered=readColor(uv+normal*min(offset,0.5));
+    // Detect a coherent perpendicular pair on the other side of a silhouette.
+    // This catches one-pixel stair corners when both endpoint searches stop
+    // at equal distances (zero directional offset). Reject incoherent texture
+    // detail and straight axis-aligned edges; preserve the source interior.
+    float gxW=lw-lm,gxE=le-lm,gyN=ln-lm,gyS=ls-lm;
+    float gx=abs(gxW)>abs(gxE)?gxW:gxE;
+    float gy=abs(gyN)>abs(gyS)?gyN:gyS;
+    float3 cx=abs(gxW)>abs(gxE)?w:e;
+    float3 cy=abs(gyN)>abs(gyS)?n:s;
+    float3 diagonal=abs(gyN)>abs(gyS)?(abs(gxW)>abs(gxE)?nw:ne):(abs(gxW)>abs(gxE)?sw:se);
+    float coherence=1.0-smoothstep(0.16,0.50,abs(dot(cx-cy,axis))/localRange);
+    float diagAgreement=1.0-smoothstep(0.20,0.65,abs(dot(diagonal-(cx+cy)*0.5,axis))/localRange);
+    float corner=(gx*gy>0.0?1.0:0.0)*smoothstep(0.25,0.75,min(abs(gx),abs(gy))/localRange)*coherence*diagAgreement;
+    float cornerWeight=corner*strength*0.38;
+    float3 cornerFiltered=lerp(m,(cx+cy)*0.5,cornerWeight);
+    filtered=lerp(filtered,cornerFiltered,corner);
+    if(debug)return float4(float3(corner, min(1.0,offset*2.0),0.12),1);
+    return float4(filtered,1);
 }

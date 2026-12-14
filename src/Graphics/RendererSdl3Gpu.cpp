@@ -1102,6 +1102,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
         _finalAAScene=CreateFrameBuffer("PW final AA input",glm::u16vec2(resolution),sdrFormat,std::nullopt);
     finalAA=finalAA&&bool(_finalAAScene);
     if(!finalAA)_finalAAScene.reset();
+    Locator::config::value().pwAAActiveMode=!config.pwPostAA?0:(!post?3:(finalAA?2:1));
 	if(post&&_depthSampleable&&shadowSize&&shadowStrength>0.001f&&mainDesc.drawIsland&&PrepareShadowTarget(shadowSize,sdrFormat))
 	{
 		const float radius=std::clamp(config.pwShadowRange,80.0f,480.0f);
@@ -1195,7 +1196,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
             if(!aaPass){SPDLOG_LOGGER_ERROR(spdlog::get("graphics"),"PW final AA pass failed: {}",SDL_GetError());SDL_SubmitGPUCommandBuffer(cmdBufferMain);return;}
             const SDL_GPUTextureSamplerBinding binding{toSdl(_finalAAScene->colorAttachment),toSdl(_finalAAScene->colorSampler)};
             SDL_BindGPUFragmentSamplers(aaPass,0,&binding,1);
-            const glm::vec4 data{1.0f/resolution.x,1.0f/resolution.y,std::clamp(config.pwFinalAAStrength,0.0f,1.0f),0};
+            const glm::vec4 data{1.0f/resolution.x,1.0f/resolution.y,std::clamp(config.pwFinalAAStrength,0.0f,1.0f),config.pwAAEdgeDebug?1.0f:0.0f};
             SDL_PushGPUFragmentUniformData(cmdBufferMain,0,&data,sizeof(data));
             DrawGeometry(aaPass,_finalAAPipeline,*_spriteQuad);
             SDL_EndGPURenderPass(aaPass);
