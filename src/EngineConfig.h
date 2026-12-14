@@ -11,6 +11,7 @@
 
 #include <map>
 #include <string_view>
+#include <string>
 
 #include "Windowing/WindowingInterface.h"
 
@@ -44,6 +45,9 @@ struct EngineConfig
 	bool drawIsland {true};
 	bool drawEntities {true};
 	bool drawVegetation {true};
+    uint32_t pwVegetationReload {0}; // Session-only local asset reload request.
+    uint32_t pwVegetationInstances {0};
+    std::string pwVegetationStatus;
 	bool drawSprites {true};
 	bool drawBoundingBoxes {false};
 	bool drawFootpaths {false};

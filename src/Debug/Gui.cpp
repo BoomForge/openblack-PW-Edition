@@ -466,7 +466,15 @@ bool Gui::ShowMenu() noexcept
                 auto& island=Locator::terrainSystem::value();
                 ImGui::Checkbox("Enable ground cover",&rule->enabled);
                 ImGui::Combo("Mesh",&rule->mesh,pw::kVegetationNames.data(),int(pw::kVegetationNames.size()));
-                ImGui::SliderFloat("Density",&rule->density,0,1);
+                ImGui::SliderFloat("Tufts per square world unit",&rule->density,0,4,"%.2f");
+                ImGui::SliderFloat("Width multiplier",&rule->width,0.25f,2.5f,"%.2fx");
+                auto& vegetationConfig=Locator::config::value();
+                if(ImGui::Button("Reload local assets"))++vegetationConfig.pwVegetationReload;
+                if(pw::IsLocalVegetation(rule->mesh)) {
+                    ImGui::TextWrapped("Local OBJ + PNG: texture-overrides/vegetation/%s",pw::LocalVegetationFile(rule->mesh));
+                }
+                ImGui::Text("Rendered instances: %u / 32768",vegetationConfig.pwVegetationInstances);
+                if(!vegetationConfig.pwVegetationStatus.empty())ImGui::TextWrapped("%s",vegetationConfig.pwVegetationStatus.c_str());
                 ImGui::SliderFloat("Minimum texture coverage",&rule->minCoverage,0.1f,1,"%.2f");
                 ImGui::SliderFloat("Minimum slope",&rule->minSlope,0,60,"%.0f deg");
                 ImGui::SliderFloat("Maximum slope",&rule->maxSlope,1,65,"%.0f deg");
@@ -494,7 +502,7 @@ bool Gui::ShowMenu() noexcept
                 }
                 if(ImGui::Button("Reset vegetation")){*rule={};status="Reset (unsaved)";}
                 if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
-                ImGui::TextWrapped("Preview: one mesh rule per island, deterministic texture/slope scatter. Original mode hides procedural cover. Water/coasts excluded; path overlays not yet masked.");
+                ImGui::TextWrapped("Preview: one mesh rule per island. Local assets use independent alpha-cutout OBJ/PNG files; use Reload after editing. Original hides procedural cover. Water/coasts excluded; path overlays not yet masked.");
             }
             ImGui::EndMenu();
         }
