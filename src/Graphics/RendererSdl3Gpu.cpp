@@ -1513,9 +1513,9 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
                         const MeshCamera batchData{viewProj,glm::vec4(extent.minimum,extent.maximum),
                             {_pwGrassOffset+batch.first,_pwGrassSwayOffset+batch.first,1,_pwGrassTintOffset+batch.first}};
                         SDL_PushGPUVertexUniformData(commandBuffer,0,&batchData,sizeof(batchData));
-                        const bool softEdge=config.pwCleanFoliage&&config.pwFoliageEdgeSoftness>0.001f;
+                        const bool softEdge=config.pwCleanFoliage&&(config.pwFoliageEdgeSoftness>0.001f||config.pwFoliageCoverageDebug);
                         const std::array<glm::vec4,3> settings{{{Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(),0.30f,config.pwSoftLighting,0.0f},
-                            {camera.GetOrigin(Camera::Interpolation::Current),0.0f},{0,0,softEdge?2.0f+std::clamp(config.pwFoliageEdgeSoftness,0.0f,1.0f):1.0f,asset.luma}}};
+                            {camera.GetOrigin(Camera::Interpolation::Current),0.0f},{0,0,softEdge?(config.pwFoliageCoverageDebug?4.0f:2.0f)+std::clamp(config.pwFoliageEdgeSoftness,0.0f,1.0f):1.0f,asset.luma}}};
                         SDL_PushGPUFragmentUniformData(commandBuffer,0,settings.data(),sizeof(settings));
                         DrawGeometry(renderPass,pipelines.vegetation.at(softEdge?3:1),*asset.geometry,batch.count);
                     }
@@ -2220,7 +2220,12 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 		for (const auto& primitive : (original?subMesh->OriginalPrimitives():subMesh->PrimitivesForLOD(reduced)))
 		{
 			const bool cutout=primitive.alphaTest||primitive.thresholdAlpha;
-			const bool clean=placedVegetation&&!original&&config.pwCleanFoliage&&primitive.depthWrite&&primitive.blend==L3DSubMesh::Primitive::BlendMode::Standard;
+			const bool legacyClean=placedVegetation&&!original&&config.pwCleanFoliage&&primitive.depthWrite&&primitive.blend==L3DSubMesh::Primitive::BlendMode::Standard;
+            // Legacy chroma and non-depth-writing alpha materials also need coverage filtering.
+            // Do not reinterpret additive or unrelated opaque materials.
+            const bool clean=shadow?legacyClean:(placedVegetation&&!original&&config.pwCleanFoliage&&
+                primitive.blend!=L3DSubMesh::Primitive::BlendMode::Additive&&
+                (cutout||primitive.blend==L3DSubMesh::Primitive::BlendMode::Standard));
             if(shadow&&(primitive.blend==L3DSubMesh::Primitive::BlendMode::Additive||
 			    (!cutout&&!clean&&(!primitive.depthWrite||primitive.blend!=L3DSubMesh::Primitive::BlendMode::Disabled)))) continue;
 			const Texture2d* texture = _whiteTexture.get();
@@ -2240,16 +2245,18 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			    {toSdl(texture->handle),toSdl(texture->samplerHandle)},
 			    {toSdl(material->handle),toSdl(material->samplerHandle)}};
 			SDL_BindGPUFragmentSamplers(renderPass,0,bindings,2);
-			const float threshold=clean?std::max(primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f,config.pwFoliageCutoff):(primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f);
-            const bool softEdge=clean&&!shadow&&config.pwFoliageEdgeSoftness>0.001f;
-            const float coverageMode=softEdge?2.0f+std::clamp(config.pwFoliageEdgeSoftness,0.0f,1.0f):((cutout||clean)?1.0f:0.0f);
+			const float authoredThreshold=primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f;
+            const float threshold=clean?(shadow?std::max(authoredThreshold,config.pwFoliageCutoff):config.pwFoliageCutoff):authoredThreshold;
+            const bool softEdge=clean&&!shadow&&(config.pwFoliageEdgeSoftness>0.001f||config.pwFoliageCoverageDebug);
+            const float coverageMode=softEdge?(config.pwFoliageCoverageDebug?4.0f:2.0f)+std::clamp(config.pwFoliageEdgeSoftness,0.0f,1.0f):((cutout||clean)?1.0f:0.0f);
 			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(),
 			                          shadow&&(cutout||clean)?std::max(0.25f,threshold):threshold,
 			                          shadow?0.0f:config.pwSoftLighting,
 			                          shadow?0.0f:config.pwSurfaceRelief};
 			const std::array<glm::vec4,3> materialSettings{{skyAlpha,{eye,pbr?std::clamp(config.pwPBRStrength,0.0f,1.0f):0.0f},{hasMap?1.0f:0.0f,std::clamp(config.pwPBRSpecular,0.0f,1.0f),coverageMode,(!shadow&&!cutout&&!clean)?WeatherWetness():0.0f}}};
 			SDL_PushGPUFragmentUniformData(commandBuffer,0,materialSettings.data(),sizeof(materialSettings));
-			const auto pipelineIndex = softEdge?size_t(3):((shadow||clean)?size_t(1):static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0));
+			const auto pipelineIndex = softEdge?(primitive.depthWrite?size_t(3):size_t(2)):
+                (shadow?size_t(1):(clean?(primitive.depthWrite?size_t(1):size_t(0)):static_cast<size_t>(primitive.blend)*2+(primitive.depthWrite?1:0)));
 			SDL_BindGPUGraphicsPipeline(renderPass, pipelines.at(pipelineIndex));
 			SDL_DrawGPUIndexedPrimitives(renderPass, primitive.indicesCount, instanceCount, primitive.indicesOffset, 0, 0);
 		}

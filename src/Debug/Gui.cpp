@@ -643,7 +643,8 @@ bool Gui::ShowMenu() noexcept
             if(graphics.pwCleanFoliage){
                 edited |= ImGui::SliderFloat("Foliage alpha cutoff",&graphics.pwFoliageCutoff,0.2f,0.75f,"%.2f");
                 edited |= ImGui::SliderFloat("Foliage edge softness",&graphics.pwFoliageEdgeSoftness,0,1,"%.2f");
-                ImGui::TextWrapped("Smooth coverage on trees and ground cover. Zero restores hard cutouts. Shadow cutouts remain crisp.");
+                ImGui::Checkbox("Show foliage coverage diagnostic",&graphics.pwFoliageCoverageDebug);
+                ImGui::TextWrapped("Softness 1 uses native texture alpha; 0 restores hard cutouts. Diagnostic: green interiors, magenta edges. Shadow cutouts remain crisp.");
             }
 			edited |= ImGui::SliderFloat("Terrain softness", &graphics.pwTerrainSoftness, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Terrain normal smoothing", &graphics.pwTerrainNormalSmooth, 0.0f, 1.0f, "%.2f");

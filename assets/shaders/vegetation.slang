@@ -176,13 +176,22 @@ float4 fragmentMain(VOut input) : SV_Target
         float3 pbr=pbrLight(color.rgb,n,v,light,rough,metal,brightness,material.surface.y);
         shaded=lerp(shaded,pbr,material.eyeAndPBR.w);
     }
-    if(material.surface.z>2.0){
-        // Filter only the silhouette, not the leaf RGB. Bound the transition
-        // to avoid reintroducing broad translucent fringes on distant foliage.
-        float softness=saturate(material.surface.z-2.0);
-        float halfWidth=softness*clamp(alphaGradient*0.75,0.035,0.28);
-        float coverage=smoothstep(skyAlphaThreshold.y-halfWidth,skyAlphaThreshold.y+halfWidth,color.a);
-        if(coverage<=0.06)discard;
+    if(material.surface.z>=2.0){
+        // At maximum softness retain the actual filtered alpha, not a narrow
+        // threshold band. This also works on magnified leaves with tiny fwidth.
+        bool diagnostic=material.surface.z>=4.0;
+        float softness=saturate(material.surface.z-(diagnostic?4.0:2.0));
+        float halfWidth=clamp(alphaGradient*0.75,0.025,0.25);
+        float cutoff=skyAlphaThreshold.y;
+        float hard=smoothstep(cutoff-halfWidth,cutoff+halfWidth,color.a);
+        float native=saturate((color.a-0.015)/0.985);
+        float coverage=softness<=0.001?step(cutoff,color.a):lerp(hard,native,softness);
+        if(coverage<=0.015||color.a<=0.015)discard;
+        if(diagnostic){
+            // Green opaque interiors, magenta partial coverage; unaffected
+            // materials keep their usual shading.
+            return float4(lerp(float3(1,0.05,0.65),float3(0.1,1,0.1),smoothstep(0.8,0.99,coverage)),max(coverage,0.3));
+        }
         return float4(shaded,coverage);
     }
     if (color.a <= skyAlphaThreshold.y)

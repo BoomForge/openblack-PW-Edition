@@ -71,6 +71,7 @@ struct EngineConfig
     bool pwGroundTrees {true},pwCleanFoliage {true};
     float pwFoliageCutoff {0.45f};
     float pwFoliageEdgeSoftness {0.75f};
+    bool pwFoliageCoverageDebug {false}; // transient diagnostic
 	float pwHaze {0.38f};
 	float pwHazeDistance {320.0f};
 	float pwColorGrade {0.35f};
