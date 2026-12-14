@@ -11,6 +11,8 @@
 #define LOCATOR_IMPLEMENTATIONS
 
 #include <cmath>
+#include <cstdio>
+#include <algorithm>
 #include <cstdlib>
 #include <fstream>
 
@@ -456,6 +458,46 @@ bool Gui::ShowMenu() noexcept
 			ImGui::EndMenu();
 		}
 
+        if(ImGui::BeginMenu("Procedural Vegetation")) {
+            static std::string status;
+            auto* rule=Locator::terrainSystem::has_value()?Locator::terrainSystem::value().PWVegetation():nullptr;
+            if(!rule)ImGui::TextUnformatted("Load an editable island first.");
+            else {
+                auto& island=Locator::terrainSystem::value();
+                ImGui::Checkbox("Enable ground cover",&rule->enabled);
+                ImGui::Combo("Mesh",&rule->mesh,pw::kVegetationNames.data(),int(pw::kVegetationNames.size()));
+                ImGui::SliderFloat("Density",&rule->density,0,1);
+                ImGui::SliderFloat("Minimum texture coverage",&rule->minCoverage,0.1f,1,"%.2f");
+                ImGui::SliderFloat("Minimum slope",&rule->minSlope,0,60,"%.0f deg");
+                ImGui::SliderFloat("Maximum slope",&rule->maxSlope,1,65,"%.0f deg");
+                rule->minSlope=std::min(rule->minSlope,rule->maxSlope-0.1f);
+                ImGui::SliderFloat("Minimum altitude",&rule->minAltitude,0,171);
+                ImGui::SliderFloat("Maximum altitude",&rule->maxAltitude,0,171);
+                rule->minAltitude=std::min(rule->minAltitude,rule->maxAltitude);
+                ImGui::SliderFloat("Min plant height",&rule->minHeight,0.05f,5,"%.2f");
+                ImGui::SliderFloat("Max plant height",&rule->maxHeight,0.05f,5,"%.2f");
+                rule->minHeight=std::min(rule->minHeight,rule->maxHeight);
+                ImGui::SliderFloat("Terrain alignment",&rule->alignment,0,1);
+                ImGui::SliderFloat("Wind",&rule->wind,0,0.5f);
+                ImGui::SliderFloat("Render distance",&rule->range,30,240);
+                ImGui::TextWrapped("Only tick grass-compatible layer IDs from Assets > Asset Textures > Active terrain layers. No layers are selected automatically.");
+                if(ImGui::BeginMenu("Allowed terrain texture layers")) {
+                    if(ImGui::Button("Clear all"))rule->layers.fill(false);
+                    for(unsigned i=0;i<std::min(256u,island.PWLayerCount());++i){
+                        char label[40];std::snprintf(label,sizeof(label),"Layer %u (0x%02X)",i,i);
+                        ImGui::Checkbox(label,&rule->layers[i]);
+                    }
+                    ImGui::EndMenu();
+                }
+                if(ImGui::Button("Save island vegetation")) {
+                    if(island.PWSaveVegetation(status))status="Saved for this island";
+                }
+                if(ImGui::Button("Reset vegetation")){*rule={};status="Reset (unsaved)";}
+                if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
+                ImGui::TextWrapped("Preview: one mesh rule per island, deterministic texture/slope scatter. Original mode hides procedural cover. Water/coasts excluded; path overlays not yet masked.");
+            }
+            ImGui::EndMenu();
+        }
 		if (ImGui::BeginMenu("Graphics"))
 		{
 			auto& graphics = Locator::config::value();

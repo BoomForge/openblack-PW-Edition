@@ -97,7 +97,7 @@ private:
 	void DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, const L3DMesh& mesh,
 	                        const std::array<SDL_GPUGraphicsPipeline*, 6>& pipelines, uint32_t instanceCount,
 	                        uint8_t subMeshIndex, bool drawAll, bool reduced = false, bool shadow = false, glm::vec3 eye = glm::vec3(0)) const;
-	[[nodiscard]] bool UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer) noexcept;
+	[[nodiscard]] bool UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, const DrawSceneDesc& desc) noexcept;
 	void DrawSky(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURenderPass* renderPass, SDL_GPUGraphicsPipeline* pipeline,
 	             const Camera& camera) const;
 	[[nodiscard]] bool DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* commandBuffer, SDL_GPUTexture* defaultTarget,
@@ -114,6 +114,8 @@ private:
 	uint32_t _sceneMatrixCapacity {};
 	uint32_t _treeMatrixOffset {};
 	uint32_t _treeSwayOffset {};
+    uint32_t _pwGrassOffset {},_pwGrassSwayOffset {},_pwGrassCount {};
+    entt::id_type _pwGrassMesh {};
 	uint32_t _identityMatrixOffset {};
 	std::map<entt::id_type, uint32_t> _entityBoneOffsets;
 	Texture2dUniquePtr _whiteTexture;

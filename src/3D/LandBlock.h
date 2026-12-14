@@ -52,6 +52,13 @@ struct LandVertex
 	           uint8_t lightLevel, float alpha);
 };
 
+// Compact CPU copy of the exact rendered triangle material inputs, in barycentric order.
+struct PWVegetationTriangle
+{
+    std::array<glm::vec3,3> positions{};
+    std::array<uint8_t,3> first{},second{},blend{};
+    bool dry=false;
+};
 class LandIslandInterface;
 
 namespace dynamics
@@ -70,6 +77,7 @@ public:
 	void BuildMesh(LandIslandInterface& island);
 
 	[[nodiscard]] const graphics::Mesh& GetMesh() const { return *_mesh; }
+    [[nodiscard]] const std::vector<PWVegetationTriangle>& PWVegetationTriangles() const { return _pwVegetationTriangles; }
 	[[nodiscard]] const lnd::LNDCell* GetCells() const;
 	[[nodiscard]] glm::ivec2 GetBlockPosition() const;
 	[[nodiscard]] glm::vec2 GetMapPosition() const;
@@ -78,7 +86,8 @@ public:
 	void SetLndBlock(const lnd::LNDBlock& block);
 
 private:
-	std::unique_ptr<lnd::LNDBlock> _block;
+	std::vector<PWVegetationTriangle> _pwVegetationTriangles;
+    std::unique_ptr<lnd::LNDBlock> _block;
 	std::unique_ptr<graphics::Mesh> _mesh;
 	std::unique_ptr<dynamics::LandBlockBulletMeshInterface> _dynamicsMeshInterface;
 	std::unique_ptr<btBvhTriangleMeshShape> _physicsMesh;

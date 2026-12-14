@@ -39,12 +39,16 @@ VOut vertexMain(Vertex input, uint instanceID : SV_InstanceID)
     float directionLength = length(sway.xy);
     float2 windDirection = directionLength > 0 ? sway.xy / directionLength : float2(0, 0);
     float4 worldPosition = mul(model, float4(input.position, 1));
-    worldPosition.xz += windDirection * sin(sway.z * 0.08 * sway.w) * input.position.y;
-
-    // Anchor every vertex to the terrain height at the tree's base.
     float3 base = mul(model, float4(0, 0, 0, 1)).xyz;
-    float2 uv = (base.xz - camera.islandExtent.xy) / (camera.islandExtent.zw - camera.islandExtent.xy);
-    worldPosition.y += heightMap.SampleLevel(uv, 0).r * 170.85 - base.y;
+    if(camera.offsets.z==1) {
+        // Scatter already uses the exact triangle height and ground-centred model.
+        // Scale wind in world units, not in the original crop mesh's local units.
+        worldPosition.xz += sway.xy * sin(sway.z+sway.w) * max(0.0,worldPosition.y-base.y);
+    } else {
+        worldPosition.xz += windDirection * sin(sway.z * 0.08 * sway.w) * input.position.y;
+        float2 uv = (base.xz - camera.islandExtent.xy) / (camera.islandExtent.zw - camera.islandExtent.xy);
+        worldPosition.y += heightMap.SampleLevel(uv, 0).r * 170.85 - base.y;
+    }
 
     VOut output;
     output.position = mul(camera.viewProjection, worldPosition);

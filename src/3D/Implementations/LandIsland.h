@@ -53,6 +53,8 @@ public:
 	[[nodiscard]] const graphics::Texture2d& GetAlbedoArray() const override { return _materialArray?*_materialArray:*_pwOriginalMaterialArray; }
 	[[nodiscard]] const graphics::Texture2d& GetOriginalAlbedoArray() const override { return _pwOriginalMaterialArray?*_pwOriginalMaterialArray:GetAlbedoArray(); }
     [[nodiscard]] unsigned PWLayerCount() const override;
+    pw::VegetationSettings* PWVegetation() override { return &_pwVegetation; }
+    bool PWSaveVegetation(std::string& error) override;
     [[nodiscard]] const std::string& PWLandscapeName() const override { return _pwLandscape; }
     [[nodiscard]] pw::Image PWLayerImage(unsigned layer,bool original) const override;
     [[nodiscard]] bool PWLayerReplaced(unsigned layer) const override;
@@ -77,6 +79,8 @@ private:
     std::vector<bool> _pwAppliedLayers;
     std::string _pwLandscape;
     pw::TerrainTiling _pwTiling{};
+    pw::VegetationSettings _pwVegetation{};
+    std::filesystem::path PWVegetationPath() const;
     std::filesystem::path PWTilingPath() const;
     std::filesystem::path PWLayerPath(unsigned layer) const;
     graphics::Texture2dUniquePtr BuildPWArray(unsigned layer,const pw::Image* replacement,bool skip,std::vector<bool>& applied) const;

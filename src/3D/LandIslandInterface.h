@@ -21,6 +21,7 @@
 
 #include "Resources/PWTextureOverrides.h"
 #include "Resources/PWTerrainTiling.h"
+#include "Resources/PWVegetation.h"
 namespace openblack
 {
 enum class PWLayerAction { Import, Reload, Restore };
@@ -56,6 +57,8 @@ public:
 	// Optional editor capability. Legacy terrain implementations and test doubles
 	// need not support texture editing; only loaded editable landscapes opt in.
 	[[nodiscard]] virtual unsigned PWLayerCount() const { return 0; }
+    virtual pw::VegetationSettings* PWVegetation() { return nullptr; }
+    virtual bool PWSaveVegetation(std::string& error) {error="No editable landscape";return false;}
 	[[nodiscard]] virtual const std::string& PWLandscapeName() const
 	{
 		static const std::string empty;

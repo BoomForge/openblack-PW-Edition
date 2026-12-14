@@ -140,6 +140,8 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
     // Keep original disk-derived pixels for reversible live terrain edits.
     _pwOriginalLayers=std::move(rgba5TextureData);
     _pwLandscape=path.stem().string();
+    _pwVegetation={};
+    pw::LoadVegetation(PWVegetationPath(),_pwVegetation);
     _pwTiling={};
     std::string tilingError;
     if(!pw::LoadTerrainTiling(PWTilingPath(),_pwTiling,tilingError))
@@ -299,6 +301,15 @@ std::filesystem::path LandIsland::PWLayerPath(unsigned layer) const
 {
     const auto root=pw::Root();
     return root.empty()?std::filesystem::path{}:root/"terrain"/_pwLandscape/(pw::HexId(layer)+".png");
+}
+std::filesystem::path LandIsland::PWVegetationPath() const
+{
+    const auto p=PWTilingPath();
+    return p.empty()?std::filesystem::path{}:p.parent_path()/"vegetation.cfg";
+}
+bool LandIsland::PWSaveVegetation(std::string& error)
+{
+    return pw::SaveVegetation(PWVegetationPath(),_pwVegetation,error);
 }
 std::filesystem::path LandIsland::PWTilingPath() const
 {

@@ -30,7 +30,8 @@ Improve source/current model export clarity and actual active OBJ export, materi
 ## R02 — Shadow and shoreline reliability (Planned)
 Reproduce coastal angular AO band with AO/shadow/water toggles; determine alpha/depth vs terrain boundary. Validate projection/reversed-Z math, sampling, texel bias and surface discontinuities; dedicated depth-only caster path with cutout alpha and correct terrain receiver. Repair terrain self-shadowing before enabling it; consider cascades and moving sun only after stability. Improve shadow smoothness without excess blur, acne or detached contacts. Acceptance: object shadows on sand/slopes, no visible repeating bands, no coastal halos, documented performance and fallback.
 
-## R03 — Procedural grass (Planned; next major visual feature)
+## R03 — Procedural grass (In progress; owner reprioritised)
+R03-P1 source preview: exact active texture layer whitelist and weighted triangle blend, geometric slope, dry/coastal rejection, deterministic sampling, GPU instances, bounded distance and count, one mesh rule, live controls and island-specific persistence. Dedicated CI/runtime pending. Follow-up: path overlays, multiple rules/custom mesh slots, spatial cache/frustum culling, shadows/reflection and visual/performance acceptance.
 Deterministic terrain-aware scatter, grass-only material/slope/height filtering, exclude paths, buildings, water and steep cliffs; use low-poly instanced cards/tufts, distance/density budget, frustum culling, fade, optional animation and cheap lighting. No changes to original gameplay/collision. Controls Off/Low/High and density/range, saved in Custom. Acceptance: stable coverage, no obvious popping/overlap, grass off has no draw cost, measurable performance on lower-end configuration.
 
 ## R04 — Vegetation motion and lighting (Planned)
