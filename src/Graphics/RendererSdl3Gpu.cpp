@@ -64,6 +64,7 @@
 #include "Resources/PWShadowPolicy.h"
 #include "EngineConfig.h"
 #include "generated/shaders/post.slang.spv.h"
+#include "generated/shaders/rain.slang.spv.h"
 #include "generated/shaders/footprint.slang.spv.h"
 #include "generated/shaders/line.slang.spv.h"
 #include "generated/shaders/object.slang.spv.h"
@@ -359,6 +360,7 @@ void RendererSdl3Gpu::Pipelines::Release(SDL_GPUDevice* device) noexcept
 	release(sprites);
 	release(footprints);
 	release(lines);
+    release(rain);
 	for (auto& pipeline : objects)
 	{
 		release(pipeline);
@@ -428,6 +430,8 @@ std::unique_ptr<RendererInterface> RendererSdl3Gpu::Create(bool vsync) noexcept
 	                            k_LineVertexInputStateByVertex, depthFormat, false, SDL_GPU_CULLMODE_NONE, true,
 	                            AdditiveBlend::Disabled, SDL_GPU_PRIMITIVETYPE_LINELIST),
 	};
+	main.rain=CreatePipeline(gpuDevice.get(),mainColorFormat,k_RainVertexShaderCreateInfo,k_RainFragmentShaderCreateInfo,
+        k_RainVertexInputStateByVertex,depthFormat,true,SDL_GPU_CULLMODE_NONE,false,AdditiveBlend::ColorAndAlpha);
 	auto& reflection = pipelines[static_cast<size_t>(RenderPass::Reflection)];
 	reflection.sky = CreatePipeline(gpuDevice.get(), SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, k_SkyVertexShaderCreateInfo,
 	                                k_SkyFragmentShaderCreateInfo, k_SkyVertexInputStateByVertex, depthFormat);
@@ -535,7 +539,9 @@ std::unique_ptr<RendererInterface> RendererSdl3Gpu::Create(bool vsync) noexcept
 	                            k_LineVertexInputStateByVertex, depthFormat, false, SDL_GPU_CULLMODE_NONE, true,
 	                            AdditiveBlend::Disabled, SDL_GPU_PRIMITIVETYPE_LINELIST),
 	};
-			bool meshPipelinesValid=true;
+			hdr.rain=CreatePipeline(device,format,k_RainVertexShaderCreateInfo,k_RainFragmentShaderCreateInfo,
+                k_RainVertexInputStateByVertex,depthFormat,true,SDL_GPU_CULLMODE_NONE,false,AdditiveBlend::ColorAndAlpha);
+            bool meshPipelinesValid=true;
 					for (size_t blend = 0; blend < 3; ++blend)
 		{
 			for (size_t depthWrite = 0; depthWrite < 2; ++depthWrite)
@@ -732,9 +738,121 @@ void RendererSdl3Gpu::UpdateWeather() noexcept
     cfg.pwWeatherCloudReady=bool(_pwCloudNoise);
 }
 
+void RendererSdl3Gpu::UpdateRain(const DrawSceneDesc& desc) noexcept
+{
+    auto& cfg=Locator::config::value();
+    const double now=std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    const float dt=_pwRainLastTime>0?float(std::clamp(now-_pwRainLastTime,0.0,0.25)):0.0f;
+    _pwRainLastTime=now;
+    const float amount=_pwWeather.active?_pwWeather.sample.rain:0;
+    cfg.pwRainStreakCount=cfg.pwRainSplashCount=0;
+    if(amount<0.002f||!desc.camera||!desc.drawIsland||!Locator::terrainSystem::has_value()){
+        _pwSplashes={};_pwSplashAccumulator=0;return;
+    }
+    _pwRainClock=std::fmod(_pwRainClock+dt,4096.0);
+    cfg.pwRainStreakCount=cfg.pwRainStreaks?pw::RainStreakCount(amount,cfg.pwRainDensity):0;
+    const auto& island=Locator::terrainSystem::value();
+    const auto rev=island.PWVegetationRevision();
+    if(rev!=_pwRainIslandRevision){_pwRainIslandRevision=rev;_pwSplashes={};_pwSplashAccumulator=0;}
+    for(auto& s:_pwSplashes)s.age+=dt;
+    if(!cfg.pwRainSplashes){_pwSplashes={};_pwSplashAccumulator=0;return;}
+    const auto& cam=*desc.camera;
+    const auto eye=cam.GetOrigin(Camera::Interpolation::Current);
+    const auto inverse=glm::inverse(cam.GetViewMatrix(Camera::Interpolation::Current));
+    const auto forward=glm::normalize(glm::vec3(inverse[2]));
+    const float look=std::clamp(eye.y/std::max(0.20f,-forward.y),8.0f,110.0f);
+    const glm::vec3 center=eye+forward*look;
+    const glm::vec2 focus(center.x,center.z);
+    const float radius=std::clamp(cfg.pwSplashRadius,15.0f,90.0f);
+    _pwSplashAccumulator=std::min(12.0f,_pwSplashAccumulator+dt*110.0f*amount*std::clamp(cfg.pwSplashDensity,0.0f,1.0f));
+    const unsigned attempts=unsigned(_pwSplashAccumulator);
+    _pwSplashAccumulator-=attempts;
+    if(attempts){
+        // Only look for blocks when a spawn is due. Sample their exact rendered triangles.
+        const float blockSize=LandIslandInterface::k_CellSize*LandIslandInterface::k_CellCount;
+        std::array<const LandBlock*,16> near{};unsigned count=0;
+        for(const auto& b:island.GetBlocks()){
+            const auto map=b.GetMapPosition();
+            const auto q=glm::clamp(focus,map,map+glm::vec2(blockSize));
+            const auto delta=q-focus;
+            if(glm::dot(delta,delta)<radius*radius&&count<near.size())near[count++]=&b;
+        }
+        for(unsigned j=0;j<attempts&&count;++j){
+            auto free=std::find_if(_pwSplashes.begin(),_pwSplashes.end(),[](const auto& v){return v.age>=v.lifetime;});
+            if(free==_pwSplashes.end())break;
+            // Retry only a bounded number of random candidates; never simulate all drops.
+            for(unsigned retry=0;retry<10;++retry){
+                const uint32_t seed=pw::WeatherHash(++_pwSplashSeed);
+                const auto* block=near[seed%count];
+                const auto& tris=block->PWVegetationTriangles();if(tris.empty())continue;
+                const auto& tri=tris[pw::WeatherHash(seed+1)%tris.size()];
+                if(!tri.dry)continue;
+                auto normal=glm::cross(tri.positions[1]-tri.positions[0],tri.positions[2]-tri.positions[0]);
+                const float len=glm::length(normal);if(len<0.001f)continue;
+                normal/=len;if(normal.y<0)normal=-normal;if(normal.y<0.65f)continue;
+                const auto w=pw::GrassWeights(seed+2);
+                auto pos=tri.positions[0]*w[0]+tri.positions[1]*w[1]+tri.positions[2]*w[2];
+                const auto map=block->GetMapPosition();pos.x+=map.x;pos.z+=map.y;
+                const auto delta=glm::vec2(pos.x,pos.z)-focus;
+                if(glm::dot(delta,delta)>radius*radius||pos.y<0.15f)continue;
+                *free={pos+normal*0.12f,normal,0,0.26f+0.22f*pw::WeatherRandom(seed+3),0.28f+0.36f*pw::WeatherRandom(seed+4)};
+                break;
+            }
+        }
+    }
+    for(const auto& s:_pwSplashes)if(s.age<s.lifetime)++cfg.pwRainSplashCount;
+}
+void RendererSdl3Gpu::DrawRain(SDL_GPUCommandBuffer* commandBuffer,SDL_GPURenderPass* pass,SDL_GPUGraphicsPipeline* pipeline,const Camera& cam) const
+{
+    if(!pipeline||!_pwWeather.active||_pwWeather.sample.rain<0.002f)return;
+    const auto& cfg=Locator::config::value();
+    const auto view=cam.GetViewMatrix(Camera::Interpolation::Current);
+    const auto projection=cam.GetProjectionMatrix();
+    const auto inverse=glm::inverse(view);
+    struct RainData {
+        glm::mat4 viewProjection;
+        glm::vec4 right,up,mode;
+        std::array<glm::vec4,96> centers,attributes;
+    } data{};
+    data.viewProjection=projection*view;data.right=inverse[0];data.up=inverse[1];
+    const float day=Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType()*0.5f:1;
+    const float amount=_pwWeather.sample.rain;
+    const float angle=cfg.pwWeatherWindAngle*0.0174532925f;
+    const float lean=glm::dot(glm::vec3(inverse[0]),glm::vec3(std::cos(angle),0,std::sin(angle)))*_pwWeather.sample.wind*0.45f;
+    unsigned count=0;
+    if(cfg.pwRainStreaks){
+        data.mode={0,lean,day,0};
+        count=pw::RainStreakCount(amount,cfg.pwRainDensity);
+        for(unsigned i=0;i<count;++i){
+            const uint32_t id=pw::WeatherHash(i*173u+uint32_t(cfg.pwWeatherSeed));
+            const float z=8.0f+32.0f*pw::WeatherRandom(id+1);
+            const float speed=0.65f+0.55f*pw::WeatherRandom(id+2);
+            const double phase=_pwRainClock*speed+pw::WeatherRandom(id+3);
+            const float cycle=float(phase-std::floor(phase));
+            const float x=(pw::WeatherRandom(id+4)*2.4f-1.2f)-lean*cycle*0.3f;
+            const float y=1.2f-2.4f*cycle;
+            const auto pos=inverse*glm::vec4(x*z/std::max(std::abs(projection[0][0]),0.01f),y*z/std::max(std::abs(projection[1][1]),0.01f),z,1);
+            const float fade=std::min(1.0f,std::min(cycle,1-cycle)*12);
+            data.centers[i]={glm::vec3(pos),0.018f+z*0.0022f};
+            data.attributes[i]={0.30f+z*0.018f,(0.17f+0.20f*pw::WeatherRandom(id+5))*fade*amount,0,0};
+        }
+        if(count){SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));DrawGeometry(pass,pipeline,*_spriteQuad,count);}
+    }
+    count=0;data.mode={1,0,day,0};
+    if(cfg.pwRainSplashes)for(const auto& s:_pwSplashes){
+        if(s.age>=s.lifetime)continue;
+        const float t=s.age/s.lifetime;
+        const float opacity=std::min(1.0f,t*8.0f)*(1-t)*amount*0.75f;
+        data.centers[count]={s.position,s.size*(0.65f+0.65f*t)};
+        data.attributes[count]={s.normal.x,s.normal.z,t,opacity};++count;
+    }
+    if(count){SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));DrawGeometry(pass,pipeline,*_spriteQuad,count);}
+}
+
 void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 {
     UpdateWeather();
+    UpdateRain(drawDesc);
     if(drawDesc.drawWater)PrepareFoamTexture();
 	auto& profiler = Locator::profiler::value();
 
@@ -901,7 +1019,8 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	const auto config=PWRenderConfig(Locator::config::value());
 	const float ao=_depthSampleable?std::clamp(config.pwContactAO,0.0f,1.0f):0.0f;
 	const float dof=_depthSampleable?std::clamp(config.pwDistanceDOF,0.0f,1.0f):0.0f;
-	const float haze=_depthSampleable?std::clamp(config.pwHaze+(_pwWeather.active?0.48f*_pwWeather.sample.fog:0.0f),0.0f,1.0f):0.0f;
+	const float haze=_depthSampleable?std::clamp(config.pwHaze,0.0f,1.0f):0.0f;
+    const float lowFog=_depthSampleable&&_pwWeather.active?std::clamp(config.pwFogDensity*_pwWeather.sample.fog,0.0f,1.0f):0.0f;
 	const float grade=std::clamp(config.pwColorGrade,0.0f,1.0f);
 	const float glow=std::clamp(config.pwGlow,0.0f,1.0f);
 	const float contrast=std::clamp(config.pwContrast,-1.0f,1.0f);
@@ -912,7 +1031,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	float shadowBias=0.0f, shadowGradientLimit=0.0f, shadowFallbackBias=0.0f, shadowTransition=0.0f;
 	bool shadowReady=false;
 	bool hdr=config.pwHDR&&_hdrAvailable;
-	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||dof>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||std::abs(config.pwSaturation)>0.001f||std::abs(config.pwTemperature)>0.001f||config.pwVignette>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
+	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||lowFog>0.001f||dof>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||std::abs(config.pwSaturation)>0.001f||std::abs(config.pwTemperature)>0.001f||config.pwVignette>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
 	const auto sdrFormat=fromSdl(SDL_GetGPUSwapchainTextureFormat(_gpuDevice.get(),reinterpret_cast<SDL_Window*>(window.GetHandle())));
 	const auto sceneFormat=hdr?TextureFormat::RGBA16F:sdrFormat;
 	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution||_postScene->colorFormat!=sceneFormat))
@@ -991,10 +1110,10 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		SDL_BindGPUFragmentSamplers(pass,0,bindings,3);
 		const auto& proj=drawDesc.camera->GetProjectionMatrix();
 		const auto inverseView=glm::inverse(drawDesc.camera->GetViewMatrix(Camera::Interpolation::Current));
-		const std::array<glm::vec4,19> settings{{
+		const std::array<glm::vec4,20> settings{{
 		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
 		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
-		    {haze,std::clamp(config.pwHazeDistance*(_pwWeather.active?1.0f-0.58f*_pwWeather.sample.fog:1.0f),50.0f,2000.0f),grade,glow},
+		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
 		    {Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f,config.pwWideAO?1.0f:0.0f,hdr?1.0f:0.0f,std::clamp(config.pwExposure,-2.0f,2.0f)},
 		    {inverseView[0].y,inverseView[1].y,inverseView[2].y,inverseView[3].y},
 		    {proj[0][0],proj[1][1],config.pwCoastalAOProtection?1.0f:0.0f,mainDesc.drawWater?1.0f:0.0f},
@@ -1004,7 +1123,8 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		    lightViewProjection[0],lightViewProjection[1],lightViewProjection[2],lightViewProjection[3],
 		    {shadowTransition,config.pwShadowDebug&&shadowReady?1.0f:0.0f,config.pwTerrainCastsShadows?1.0f:0.0f,config.pwShadowQuality>=3?1.0f:0.0f},
 		    {config.pwSaturation,config.pwTemperature,config.pwVignette,0.0f},
-		    {dof,std::clamp(config.pwDOFStart,50.0f,1500.0f),std::clamp(config.pwDOFRange,100.0f,2000.0f),0.0f}
+		    {dof,std::clamp(config.pwDOFStart,50.0f,1500.0f),std::clamp(config.pwDOFRange,100.0f,2000.0f),0.0f},
+            {lowFog,std::clamp(config.pwFogHeight,5.0f,150.0f),0.0f,std::clamp(config.pwFogDistance,40.0f,600.0f)}
 		}};
 		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
 		DrawGeometry(pass,_postPipeline,*_spriteQuad);
@@ -1432,6 +1552,8 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 		}
 	}
 
+    if(!shadow&&!isReflection&&desc.drawIsland&&hasDepthStencil&&desc.viewId==RenderPass::Main)
+        DrawRain(commandBuffer,renderPass,pipelines.rain,camera);
 	SDL_EndGPURenderPass(renderPass);
 	return true;
 }

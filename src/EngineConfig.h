@@ -108,6 +108,10 @@ struct EngineConfig
     int pwWeatherCurrentTarget {1};
     float pwWeatherCoverage {0},pwWeatherRain {0},pwWeatherWind {0};
     bool pwWeatherCloudReady {false};
+    float pwFogHeight {42.0f},pwFogDensity {0.85f},pwFogDistance {180.0f};
+    bool pwRainStreaks {true},pwRainSplashes {true};
+    float pwRainDensity {0.85f},pwSplashDensity {0.65f},pwSplashRadius {48.0f};
+    uint32_t pwRainStreakCount {0},pwRainSplashCount {0};
 	float pwContrast {0.18f};
 	int pwShadowQuality {1}; // 0 off, 1 512, 2 1024, 3 2048
 	float pwShadowStrength {0.62f};

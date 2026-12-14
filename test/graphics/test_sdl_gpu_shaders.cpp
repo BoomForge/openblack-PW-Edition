@@ -15,6 +15,7 @@
 #include "generated/shaders/footprint.slang.spv.h"
 #include "generated/shaders/line.slang.spv.h"
 #include "generated/shaders/post.slang.spv.h"
+#include "generated/shaders/rain.slang.spv.h"
 #include "generated/shaders/terrain.slang.spv.h"
 #include "generated/shaders/sky.slang.spv.h"
 #include "generated/shaders/sprite.slang.spv.h"
@@ -23,6 +24,10 @@
 static_assert(k_TerrainVertexShaderCreateInfo.num_samplers == 1);
 static_assert(k_TerrainFragmentShaderCreateInfo.num_samplers == 5);
 static_assert(k_TerrainFragmentShaderCreateInfo.num_uniform_buffers == 1);
+static_assert(k_RainVertexBufferDescriptionByVertex.pitch == 8);
+static_assert(k_RainVertexShaderCreateInfo.num_uniform_buffers == 1);
+static_assert(k_RainFragmentShaderCreateInfo.num_samplers == 0);
+static_assert(k_RainFragmentShaderCreateInfo.num_uniform_buffers == 0);
 static_assert(k_PostVertexBufferDescriptionByVertex.pitch == 8);
 static_assert(k_PostFragmentShaderCreateInfo.num_samplers == 3);
 static_assert(k_PostFragmentShaderCreateInfo.num_uniform_buffers == 1);
@@ -121,7 +126,8 @@ int main()
 	                                 k_LineVertexInputStateByVertex, SDL_GPU_PRIMITIVETYPE_LINELIST);
 	const bool post=CheckPipeline(device,"post",k_PostVertexShaderCreateInfo,k_PostFragmentShaderCreateInfo,k_PostVertexInputStateByVertex);
 	const bool terrain=CheckPipeline(device,"terrain",k_TerrainVertexShaderCreateInfo,k_TerrainFragmentShaderCreateInfo,k_TerrainVertexInputStateByVertex);
+	const bool rain=CheckPipeline(device,"rain",k_RainVertexShaderCreateInfo,k_RainFragmentShaderCreateInfo,k_RainVertexInputStateByVertex);
 	SDL_DestroyGPUDevice(device);
 	SDL_Quit();
-	return sky && sprite && footprint && vegetation && lines && post && terrain ? EXIT_SUCCESS : EXIT_FAILURE;
+	return sky && sprite && footprint && vegetation && lines && post && terrain && rain ? EXIT_SUCCESS : EXIT_FAILURE;
 }

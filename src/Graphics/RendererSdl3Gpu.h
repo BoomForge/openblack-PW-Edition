@@ -49,6 +49,7 @@ public:
 		SDL_GPUGraphicsPipeline* sprites;
 		SDL_GPUGraphicsPipeline* footprints;
 		SDL_GPUGraphicsPipeline* lines;
+        SDL_GPUGraphicsPipeline* rain=nullptr;
 		std::array<SDL_GPUGraphicsPipeline*, 6> objects {}; // blend mode and depth writes
 		std::array<SDL_GPUGraphicsPipeline*, 6> vegetation {};
 
@@ -157,6 +158,14 @@ private:
     uint32_t _pwWeatherApplyNow=0;
     void UpdateWeather() noexcept;
     float WeatherLight() const noexcept;
+    struct RainSplash {glm::vec3 position{},normal{0,1,0};float age=1,lifetime=0,size=0;};
+    std::array<RainSplash,pw::kRainSplashCap> _pwSplashes{};
+    uint32_t _pwSplashSeed=0;
+    float _pwSplashAccumulator=0;
+    double _pwRainLastTime=0,_pwRainClock=0;
+    uint64_t _pwRainIslandRevision=0;
+    void UpdateRain(const DrawSceneDesc& desc) noexcept;
+    void DrawRain(SDL_GPUCommandBuffer*,SDL_GPURenderPass*,SDL_GPUGraphicsPipeline*,const Camera&) const;
 	SDL_GPUTexture* _depthStencil {};
 	bool _depthSampleable {};
 	SDL_GPUGraphicsPipeline* _postPipeline {};

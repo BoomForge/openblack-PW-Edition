@@ -15,6 +15,7 @@ struct PostSettings {
     float4 shadowTuning; // depth transition, diagnostic mask, terrain caster mode, subtexel filter
     float4 finish; // saturation, temperature, vignette, spare
     float4 dof; // strength, start distance, fade distance, spare
+    float4 lowFog; // strength, height above base, base, distance
 }
 [[vk::binding(0, 2)]] Sampler2D sceneColor;
 [[vk::binding(1, 2)]] Sampler2D sceneDepth;
@@ -215,6 +216,18 @@ float3 distanceDefocus(float2 uv,float3 center)
     }
     return lerp(center,sum/weight,saturate(amount));
 }
+// Analytic average density along the ray through a low-lying fog layer.
+// Continuous at terrain silhouettes, including a sky ray with no scene depth.
+float fogPrimitive(float y,float base,float thickness) {
+    float h=y-base;
+    if(h<=0.0)return h;
+    if(h>=thickness)return thickness*0.5;
+    return h-h*h/(2.0*thickness);
+}
+float fogRayDensity(float eye,float end,float base,float thickness) {
+    if(abs(end-eye)<0.001)return saturate(1.0-(eye-base)/thickness);
+    return saturate((fogPrimitive(end,base,thickness)-fogPrimitive(eye,base,thickness))/(end-eye));
+}
 [shader("fragment")]
 float4 fragmentMain(VOut input) : SV_Target
 {
@@ -276,7 +289,7 @@ float4 fragmentMain(VOut input) : SV_Target
         else
         {
             bias+=settings.look.w;
-            if(settings.shadowTuning.z>0.5) confidence=0.0;
+            confidence=0.0; // No receiver shadow across an unrelated depth silhouette.
         }
         if(raw>0.000001&&z<5000.0)
             shadow=directionalShadow(receiver,slope,bias)*coastalWeight(uv,z)*confidence;
@@ -298,12 +311,28 @@ float4 fragmentMain(VOut input) : SV_Target
                 if(settings.atmosphere.x>0.001)
                 {
                     float d=max(0.0,z-45.0)/max(50.0,settings.atmosphere.y);
-                    float haze=(1.0-exp2(-d*d))*settings.atmosphere.x;
-                    // Maintain the island's texture detail at close distances.
+                    float haze=(1.0-exp2(-d*d))*settings.atmosphere.x*(1.0-smoothstep(3500.0,5000.0,z));
+                    if(settings.lowFog.x>0.001){
+                        float2 ndc=float2(uv.x*2.0-1.0,1.0-uv.y*2.0);
+                        float3 p=float3(ndc.x*z/settings.coast.x,ndc.y*z/settings.coast.y,z);
+                        float height=dot(settings.worldY.xyz,p)+settings.worldY.w;
+                        haze*=lerp(1.0,0.25+0.75*(1.0-smoothstep(settings.lowFog.y,settings.lowFog.y*2.5,height)),settings.lowFog.x);
+                    }
                     result=lerp(result,atmosphericColor(),min(haze,0.72));
                 }
             }
         }
+    }
+    if(settings.lowFog.x>0.001){
+        float raw=sceneDepth.SampleLevel(uv,0).r;
+        float z=raw>0.000001?min(viewDepth(raw),5000.0):5000.0;
+        float2 ndc=float2(uv.x*2.0-1.0,1.0-uv.y*2.0);
+        float3 p=float3(ndc.x*z/settings.coast.x,ndc.y*z/settings.coast.y,z);
+        float endY=dot(settings.worldY.xyz,p)+settings.worldY.w;
+        float density=fogRayDensity(settings.worldY.w,endY,settings.lowFog.z,max(1.0,settings.lowFog.y));
+        float optical=length(p)*density/max(settings.lowFog.w,1.0)*settings.lowFog.x;
+        float fog=min(0.90,1.0-exp2(-optical));
+        result=lerp(result,atmosphericColor(),fog);
     }
     if(settings.atmosphere.w>0.001)
     {

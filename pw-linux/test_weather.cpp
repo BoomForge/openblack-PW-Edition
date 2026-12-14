@@ -3,6 +3,12 @@
 int main(){
     using namespace pw;
     WeatherController a,b;
+    assert(RainStreakCount(0,1)==0&&RainStreakCount(1,1)==96&&RainStreakCount(1,2)==96);
+    assert(FogRayDensity(100,200,0,40)==0&&FogRayDensity(0,0,0,40)==1);
+    assert(std::abs(FogRayDensity(0,40,0,40)-0.5f)<1e-6f);
+    assert(std::abs(FogRayDensity(40,0,0,40)-0.5f)<1e-6f);
+    assert(std::abs(FogRayDensity(100,0,0,40)-0.2f)<1e-6f);
+    assert(std::abs(FogRayDensity(20,20,0,40)-0.5f)<1e-6f);
     a.Update(0,true,false,0,17,2,15);
     assert(a.sample.coverage==kWeatherSamples[0].coverage);
     a.Update(0.25f,true,false,4,17,2,15);

@@ -14,11 +14,12 @@ int main(){
     a.pwShoreFoam=true;a.pwFoamIntensity=0.75f;a.pwFoamWidth=8;a.pwFoamSpeed=0.8f;a.pwFoamBreakup=0.65f;a.pwFoamWash=0.55f;
     a.pwFoamTextured=true;a.pwFoamUseOverride=true;a.pwFoamTextureScale=12;a.pwFoamFlow=0.65f;
     a.pwWeatherEnabled=true;a.pwWeatherAutomatic=true;a.pwWeatherPreset=4;a.pwWeatherSeed=123;a.pwWeatherTransition=8;a.pwCloudAltitude=300;a.pwCloudOpacity=0.7f;
+    a.pwFogHeight=55;a.pwFogDensity=0.7f;a.pwFogDistance=190;a.pwRainStreaks=false;a.pwRainSplashes=true;a.pwSplashRadius=35;a.pwRainDensity=0.75f;a.pwSplashDensity=0.6f;
     std::string error;
     assert(pw::SaveVisualSettings(a,path,error));
     b.unrelated=99;
     assert(pw::LoadVisualSettings(b,path,error));
-    assert(b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.75f&&b.pwTemperature==-0.4f&&b.pwPBR&&b.pwDistanceDOF==0.25f&&b.pwDOFStart==300.0f&&b.pwDOFRange==800.0f&&b.pwTerrainTextureScale==4.5f&&b.pwTerrainBumpScale==2.0f&&b.pwTerrainDetailScale==24.0f&&b.pwTerrainBumpAmount==0.75f&&b.pwTerrainDetailAmount==0.25f&&b.unrelated==99&&b.pwShoreFoam&&b.pwFoamIntensity==0.75f&&b.pwFoamWidth==8&&b.pwFoamSpeed==0.8f&&b.pwFoamBreakup==0.65f&&b.pwFoamWash==0.55f&&b.pwFoamTextured&&b.pwFoamUseOverride&&b.pwFoamTextureScale==12&&b.pwFoamFlow==0.65f&&b.pwWeatherEnabled&&b.pwWeatherAutomatic&&b.pwWeatherPreset==4&&b.pwWeatherSeed==123&&b.pwWeatherTransition==8&&b.pwCloudAltitude==300&&b.pwCloudOpacity==0.7f);
+    assert(b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.75f&&b.pwTemperature==-0.4f&&b.pwPBR&&b.pwDistanceDOF==0.25f&&b.pwDOFStart==300.0f&&b.pwDOFRange==800.0f&&b.pwTerrainTextureScale==4.5f&&b.pwTerrainBumpScale==2.0f&&b.pwTerrainDetailScale==24.0f&&b.pwTerrainBumpAmount==0.75f&&b.pwTerrainDetailAmount==0.25f&&b.unrelated==99&&b.pwShoreFoam&&b.pwFoamIntensity==0.75f&&b.pwFoamWidth==8&&b.pwFoamSpeed==0.8f&&b.pwFoamBreakup==0.65f&&b.pwFoamWash==0.55f&&b.pwFoamTextured&&b.pwFoamUseOverride&&b.pwFoamTextureScale==12&&b.pwFoamFlow==0.65f&&b.pwWeatherEnabled&&b.pwWeatherAutomatic&&b.pwWeatherPreset==4&&b.pwWeatherSeed==123&&b.pwWeatherTransition==8&&b.pwCloudAltitude==300&&b.pwCloudOpacity==0.7f&&b.pwFogHeight==55&&b.pwFogDensity==0.7f&&b.pwFogDistance==190&&!b.pwRainStreaks&&b.pwRainSplashes&&b.pwSplashRadius==35&&b.pwRainDensity==0.75f&&b.pwSplashDensity==0.6f);
     {std::ofstream out(path);out<<"PW_VISUAL_1\npwShadowQuality 999\npwTerrainNormalSmooth 0.3\n";}
     assert(pw::LoadVisualSettings(b,path,error)&&b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.3f);
     {std::ofstream out(path);out<<"PW_VISUAL_1\npwShadowQuality 1\npwTerrainNormalSmooth invalid\n";}

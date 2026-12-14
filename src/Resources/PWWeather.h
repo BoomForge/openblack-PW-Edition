@@ -64,6 +64,22 @@ struct WeatherController {
         if(active){sample=start=kWeatherSamples[target];elapsed=transition;hold=0;}
     }
 };
+inline constexpr unsigned kRainStreakCap=96,kRainSplashCap=64;
+inline unsigned RainStreakCount(float amount,float density){
+    return unsigned(std::lround(kRainStreakCap*std::clamp(amount*density,0.0f,1.0f)));
+}
+// Integral of a ground-level density that declines linearly to zero at fogTop.
+inline float FogPrimitive(float y,float base,float thickness){
+    const float h=y-base;
+    if(h<=0)return h;
+    if(h>=thickness)return thickness*0.5f;
+    return h-h*h/(2*thickness);
+}
+inline float FogRayDensity(float eye,float end,float base,float thickness){
+    thickness=std::max(thickness,1.0f);
+    if(std::abs(end-eye)<0.001f)return std::clamp(1-(eye-base)/thickness,0.0f,1.0f);
+    return std::clamp((FogPrimitive(end,base,thickness)-FogPrimitive(eye,base,thickness))/(end-eye),0.0f,1.0f);
+}
 inline float PeriodicCloudNoise(float x,float y,int period,uint32_t seed){
     const int ix=int(std::floor(x)),iy=int(std::floor(y));
     float u=x-ix,v=y-iy;u=u*u*(3-2*u);v=v*v*(3-2*v);

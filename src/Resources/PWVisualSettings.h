@@ -63,6 +63,14 @@
     X(float,pwCloudScale,200,2400) \
     X(float,pwCloudSpeed,0,4) \
     X(float,pwWeatherWindAngle,0,360) \
+    X(float,pwFogHeight,5,150) \
+    X(float,pwFogDensity,0,1) \
+    X(float,pwFogDistance,40,600) \
+    X(bool,pwRainStreaks,0,1) \
+    X(bool,pwRainSplashes,0,1) \
+    X(float,pwRainDensity,0,1) \
+    X(float,pwSplashDensity,0,1) \
+    X(float,pwSplashRadius,15,90) \
     X(float,pwContrast,-1,1) \
     X(int,pwShadowQuality,0,4) \
     X(float,pwShadowStrength,0,1) \

@@ -685,7 +685,16 @@ bool Gui::ShowMenu() noexcept
                 ImGui::Text("Target: %s",pw::kWeatherNames[std::clamp(graphics.pwWeatherCurrentTarget,0,5)]);
                 ImGui::Text("Clouds %.0f%% | wind %.0f%% | rain state %.0f%%",graphics.pwWeatherCoverage*100,graphics.pwWeatherWind*100,graphics.pwWeatherRain*100);
                 ImGui::TextWrapped("%s",graphics.pwWeatherCloudReady?"Procedural cloud field ready":"Cloud field not loaded");
-                ImGui::TextWrapped("Preview: clouds, lighting, haze, foam flow and grass wind. Rain and storm presets do not yet render precipitation or lightning. Save as Custom to retain.");
+                edited |= ImGui::SliderFloat("Low fog height",&graphics.pwFogHeight,5,150,"%.0f");
+                edited |= ImGui::SliderFloat("Low fog density",&graphics.pwFogDensity,0,1,"%.2f");
+                edited |= ImGui::SliderFloat("Fog visibility distance",&graphics.pwFogDistance,40,600,"%.0f");
+                edited |= ImGui::Checkbox("Visible rain",&graphics.pwRainStreaks);
+                edited |= ImGui::SliderFloat("Rain density",&graphics.pwRainDensity,0,1,"%.2f");
+                edited |= ImGui::Checkbox("Terrain impact sprites",&graphics.pwRainSplashes);
+                edited |= ImGui::SliderFloat("Splash density",&graphics.pwSplashDensity,0,1,"%.2f");
+                edited |= ImGui::SliderFloat("Splash radius",&graphics.pwSplashRadius,15,90,"%.0f");
+                ImGui::Text("Rain: %u / 96 | splashes: %u / 64",graphics.pwRainStreakCount,graphics.pwRainSplashCount);
+                ImGui::TextWrapped("Rain and storm render bounded camera-local streaks and scattered ground sprites. Low fog uses height-dependent density. No lightning yet. Save as Custom to retain.");
                 ImGui::EndMenu();
             }
             if(ImGui::BeginMenu("Water / shoreline foam")){
