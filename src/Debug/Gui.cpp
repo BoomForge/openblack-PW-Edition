@@ -634,7 +634,12 @@ bool Gui::ShowMenu() noexcept
 			if(!visualStatus.empty()) ImGui::TextWrapped("%s",visualStatus.c_str());
 			bool edited=false;
 			ImGui::Separator();
-			edited |= ImGui::Checkbox("Edge anti-aliasing (FXAA)", &graphics.pwPostAA);
+			edited |= ImGui::Checkbox("Edge anti-aliasing", &graphics.pwPostAA);
+            if(graphics.pwPostAA){
+                edited |= ImGui::Checkbox("Final scene geometry AA",&graphics.pwFinalSceneAA);
+                if(graphics.pwFinalSceneAA)edited |= ImGui::SliderFloat("Geometry edge strength",&graphics.pwFinalAAStrength,0,1,"%.2f");
+                ImGui::TextWrapped("Final AA smooths opaque geometry and post-effect outlines before the UI. Disable final AA to use legacy FXAA.");
+            }
 			edited |= ImGui::SliderFloat("Contact ambient occlusion", &graphics.pwContactAO, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::Checkbox("Wide AO (extra depth samples)", &graphics.pwWideAO);
 			edited |= ImGui::SliderFloat("Soft material lighting", &graphics.pwSoftLighting, 0.0f, 1.0f, "%.2f");

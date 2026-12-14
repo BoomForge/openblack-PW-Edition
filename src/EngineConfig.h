@@ -66,6 +66,8 @@ struct EngineConfig
 	// PW presentation controls; Classic disables the optional full-screen pass.
 	bool pwOriginalComparison {false}; // Session-only render selection; never saved.
 	bool pwPostAA {true};
+    bool pwFinalSceneAA {true};
+    float pwFinalAAStrength {1.0f};
 	float pwContactAO {0.45f};
 	float pwSoftLighting {0.75f};
     bool pwGroundTrees {true},pwCleanFoliage {true};

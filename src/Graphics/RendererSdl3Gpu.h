@@ -172,6 +172,8 @@ private:
 	SDL_GPUTexture* _depthStencil {};
 	bool _depthSampleable {};
 	SDL_GPUGraphicsPipeline* _postPipeline {};
+    SDL_GPUGraphicsPipeline* _finalAAPipeline {};
+    std::unique_ptr<FrameBuffer> _finalAAScene;
 	std::unique_ptr<FrameBuffer> _postScene;
 	std::unique_ptr<FrameBuffer> _shadowColor;
 	SDL_GPUTexture* _shadowDepth {};

@@ -14,6 +14,8 @@
 #include <stdexcept>
 #define PW_VISUAL_FIELDS(X) \
     X(bool,pwPostAA,0,1) \
+    X(bool,pwFinalSceneAA,0,1) \
+    X(float,pwFinalAAStrength,0,1) \
     X(float,pwContactAO,0,1) \
     X(float,pwSoftLighting,0,1) \
     X(bool,pwGroundTrees,0,1) \

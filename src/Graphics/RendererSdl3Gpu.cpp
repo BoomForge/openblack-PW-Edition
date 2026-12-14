@@ -65,6 +65,7 @@
 #include "Resources/PWShadowPolicy.h"
 #include "EngineConfig.h"
 #include "generated/shaders/post.slang.spv.h"
+#include "generated/shaders/finalaa.slang.spv.h"
 #include "generated/shaders/rain.slang.spv.h"
 #include "generated/shaders/footprint.slang.spv.h"
 #include "generated/shaders/line.slang.spv.h"
@@ -518,6 +519,9 @@ std::unique_ptr<RendererInterface> RendererSdl3Gpu::Create(bool vsync) noexcept
 	renderer->_postPipeline=CreatePipeline(renderer->_gpuDevice.get(),mainColorFormat,k_PostVertexShaderCreateInfo,
 	    k_PostFragmentShaderCreateInfo,k_PostVertexInputStateByVertex);
 	if(!renderer->_postPipeline) SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"PW post-processing unavailable; using direct rendering");
+    renderer->_finalAAPipeline=CreatePipeline(renderer->_gpuDevice.get(),mainColorFormat,k_FinalaaVertexShaderCreateInfo,
+        k_FinalaaFragmentShaderCreateInfo,k_FinalaaVertexInputStateByVertex);
+    if(!renderer->_finalAAPipeline) SPDLOG_LOGGER_WARN(spdlog::get("graphics"),"PW final AA unavailable; using legacy FXAA");
 
 	{
 		auto* device=renderer->_gpuDevice.get();
@@ -579,6 +583,8 @@ RendererSdl3Gpu::RendererSdl3Gpu(std::unique_ptr<SDL_GPUDevice, SdlGpuDeleter>&&
 RendererSdl3Gpu::~RendererSdl3Gpu() noexcept
 {
 	_postScene.reset();
+    _finalAAScene.reset();
+    if(_finalAAPipeline) SDL_ReleaseGPUGraphicsPipeline(_gpuDevice.get(),_finalAAPipeline);
 	_shadowColor.reset();
 	if(_shadowDepth) SDL_ReleaseGPUTexture(_gpuDevice.get(),_shadowDepth);
 	_hdrPipelines.Release(_gpuDevice.get());
@@ -1091,6 +1097,11 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	if(post&&!_postScene) post=false;
 	hdr=hdr&&post;
 	if(!post) _postScene.reset();
+    bool finalAA=post&&config.pwPostAA&&config.pwFinalSceneAA&&_finalAAPipeline;
+    if(finalAA&&(!_finalAAScene||glm::uvec2(_finalAAScene->resolution)!=resolution||_finalAAScene->colorFormat!=sdrFormat))
+        _finalAAScene=CreateFrameBuffer("PW final AA input",glm::u16vec2(resolution),sdrFormat,std::nullopt);
+    finalAA=finalAA&&bool(_finalAAScene);
+    if(!finalAA)_finalAAScene.reset();
 	if(post&&_depthSampleable&&shadowSize&&shadowStrength>0.001f&&mainDesc.drawIsland&&PrepareShadowTarget(shadowSize,sdrFormat))
 	{
 		const float radius=std::clamp(config.pwShadowRange,80.0f,480.0f);
@@ -1139,7 +1150,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	}
 	if(post)
 	{
-		const SDL_GPUColorTargetInfo target{.texture=output,.load_op=SDL_GPU_LOADOP_DONT_CARE,.store_op=SDL_GPU_STOREOP_STORE};
+		const SDL_GPUColorTargetInfo target{.texture=finalAA?toSdl(_finalAAScene->colorAttachment):output,.load_op=SDL_GPU_LOADOP_DONT_CARE,.store_op=SDL_GPU_STOREOP_STORE};
 		auto* pass=SDL_BeginGPURenderPass(cmdBufferMain,&target,1,nullptr);
 		if(!pass)
 		{
@@ -1158,7 +1169,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		const auto& proj=drawDesc.camera->GetProjectionMatrix();
 		const auto inverseView=glm::inverse(drawDesc.camera->GetViewMatrix(Camera::Interpolation::Current));
 		const std::array<glm::vec4,22> settings{{
-		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
+		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA&&!finalAA?1.0f:0.0f,ao},
 		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
 		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
 		    {Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType():2.0f,config.pwWideAO?1.0f:0.0f,hdr?1.0f:0.0f,std::clamp(config.pwExposure,-2.0f,2.0f)},
@@ -1178,6 +1189,17 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
 		DrawGeometry(pass,_postPipeline,*_spriteQuad);
 		SDL_EndGPURenderPass(pass);
+        if(finalAA){
+            const SDL_GPUColorTargetInfo aaTarget{.texture=output,.load_op=SDL_GPU_LOADOP_DONT_CARE,.store_op=SDL_GPU_STOREOP_STORE};
+            auto* aaPass=SDL_BeginGPURenderPass(cmdBufferMain,&aaTarget,1,nullptr);
+            if(!aaPass){SPDLOG_LOGGER_ERROR(spdlog::get("graphics"),"PW final AA pass failed: {}",SDL_GetError());SDL_SubmitGPUCommandBuffer(cmdBufferMain);return;}
+            const SDL_GPUTextureSamplerBinding binding{toSdl(_finalAAScene->colorAttachment),toSdl(_finalAAScene->colorSampler)};
+            SDL_BindGPUFragmentSamplers(aaPass,0,&binding,1);
+            const glm::vec4 data{1.0f/resolution.x,1.0f/resolution.y,std::clamp(config.pwFinalAAStrength,0.0f,1.0f),0};
+            SDL_PushGPUFragmentUniformData(cmdBufferMain,0,&data,sizeof(data));
+            DrawGeometry(aaPass,_finalAAPipeline,*_spriteQuad);
+            SDL_EndGPURenderPass(aaPass);
+        }
 	}
 
 	if (!capture)

@@ -15,6 +15,7 @@
 #include "generated/shaders/footprint.slang.spv.h"
 #include "generated/shaders/line.slang.spv.h"
 #include "generated/shaders/post.slang.spv.h"
+#include "generated/shaders/finalaa.slang.spv.h"
 #include "generated/shaders/rain.slang.spv.h"
 #include "generated/shaders/terrain.slang.spv.h"
 #include "generated/shaders/sky.slang.spv.h"
@@ -28,6 +29,9 @@ static_assert(k_RainVertexBufferDescriptionByVertex.pitch == 8);
 static_assert(k_RainVertexShaderCreateInfo.num_uniform_buffers == 1);
 static_assert(k_RainFragmentShaderCreateInfo.num_samplers == 0);
 static_assert(k_RainFragmentShaderCreateInfo.num_uniform_buffers == 0);
+static_assert(k_FinalaaVertexBufferDescriptionByVertex.pitch == 8);
+static_assert(k_FinalaaFragmentShaderCreateInfo.num_samplers == 1);
+static_assert(k_FinalaaFragmentShaderCreateInfo.num_uniform_buffers == 1);
 static_assert(k_PostVertexBufferDescriptionByVertex.pitch == 8);
 static_assert(k_PostFragmentShaderCreateInfo.num_samplers == 4);
 static_assert(k_PostFragmentShaderCreateInfo.num_uniform_buffers == 1);
@@ -124,10 +128,11 @@ int main()
 	                                      k_VegetationFragmentShaderCreateInfo, k_VegetationVertexInputStateByVertex);
 	const bool lines = CheckPipeline(device, "lines", k_LineVertexShaderCreateInfo, k_LineFragmentShaderCreateInfo,
 	                                 k_LineVertexInputStateByVertex, SDL_GPU_PRIMITIVETYPE_LINELIST);
+	const bool finalAA=CheckPipeline(device,"finalaa",k_FinalaaVertexShaderCreateInfo,k_FinalaaFragmentShaderCreateInfo,k_FinalaaVertexInputStateByVertex);
 	const bool post=CheckPipeline(device,"post",k_PostVertexShaderCreateInfo,k_PostFragmentShaderCreateInfo,k_PostVertexInputStateByVertex);
 	const bool terrain=CheckPipeline(device,"terrain",k_TerrainVertexShaderCreateInfo,k_TerrainFragmentShaderCreateInfo,k_TerrainVertexInputStateByVertex);
 	const bool rain=CheckPipeline(device,"rain",k_RainVertexShaderCreateInfo,k_RainFragmentShaderCreateInfo,k_RainVertexInputStateByVertex);
 	SDL_DestroyGPUDevice(device);
 	SDL_Quit();
-	return sky && sprite && footprint && vegetation && lines && post && terrain && rain ? EXIT_SUCCESS : EXIT_FAILURE;
+	return sky && sprite && footprint && vegetation && lines && post && terrain && rain && finalAA ? EXIT_SUCCESS : EXIT_FAILURE;
 }
