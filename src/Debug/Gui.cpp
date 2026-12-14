@@ -640,7 +640,11 @@ bool Gui::ShowMenu() noexcept
 			edited |= ImGui::SliderFloat("Soft material lighting", &graphics.pwSoftLighting, 0.0f, 1.0f, "%.2f");
             edited |= ImGui::Checkbox("Seat placed trees on terrain",&graphics.pwGroundTrees);
             edited |= ImGui::Checkbox("Clean foliage cutout",&graphics.pwCleanFoliage);
-            if(graphics.pwCleanFoliage)edited |= ImGui::SliderFloat("Foliage alpha cutoff",&graphics.pwFoliageCutoff,0.2f,0.75f,"%.2f");
+            if(graphics.pwCleanFoliage){
+                edited |= ImGui::SliderFloat("Foliage alpha cutoff",&graphics.pwFoliageCutoff,0.2f,0.75f,"%.2f");
+                edited |= ImGui::SliderFloat("Foliage edge softness",&graphics.pwFoliageEdgeSoftness,0,1,"%.2f");
+                ImGui::TextWrapped("Smooth coverage on trees and ground cover. Zero restores hard cutouts. Shadow cutouts remain crisp.");
+            }
 			edited |= ImGui::SliderFloat("Terrain softness", &graphics.pwTerrainSoftness, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Terrain normal smoothing", &graphics.pwTerrainNormalSmooth, 0.0f, 1.0f, "%.2f");
 			edited |= ImGui::SliderFloat("Distance depth of field", &graphics.pwDistanceDOF, 0.0f, 1.0f, "%.2f");

@@ -19,6 +19,7 @@
     X(bool,pwGroundTrees,0,1) \
     X(bool,pwCleanFoliage,0,1) \
     X(float,pwFoliageCutoff,0.2,0.75) \
+    X(float,pwFoliageEdgeSoftness,0,1) \
     X(float,pwHaze,0,1) \
     X(float,pwHazeDistance,50,2000) \
     X(float,pwColorGrade,0,1) \

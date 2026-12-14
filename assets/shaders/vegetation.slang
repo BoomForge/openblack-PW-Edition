@@ -130,6 +130,9 @@ float4 fragmentMain(VOut input) : SV_Target
     float soft = 0.68 + brightness * (0.12 + 0.24 * wrapped);
     lighting = lerp(lighting, soft, saturate(skyAlphaThreshold.z));
     float4 color = diffuseTexture.Sample(input.uv);
+    // Screen-space alpha derivatives are evaluated before any discard.
+    // Encoded surface.z: 0 opaque, 1 hard cutout, >2 soft coverage.
+    float alphaGradient = fwidth(color.a);
     // Recolour toward the underlying blended terrain albedo, preserving texture detail and alpha.
     if(input.groundTint.a>0.001){
         float luma=dot(color.rgb,float3(0.299,0.587,0.114));
@@ -172,6 +175,15 @@ float4 fragmentMain(VOut input) : SV_Target
         float3 light=normalize(float3(-0.55,0.65,-0.38));
         float3 pbr=pbrLight(color.rgb,n,v,light,rough,metal,brightness,material.surface.y);
         shaded=lerp(shaded,pbr,material.eyeAndPBR.w);
+    }
+    if(material.surface.z>2.0){
+        // Filter only the silhouette, not the leaf RGB. Bound the transition
+        // to avoid reintroducing broad translucent fringes on distant foliage.
+        float softness=saturate(material.surface.z-2.0);
+        float halfWidth=softness*clamp(alphaGradient*0.75,0.035,0.28);
+        float coverage=smoothstep(skyAlphaThreshold.y-halfWidth,skyAlphaThreshold.y+halfWidth,color.a);
+        if(coverage<=0.06)discard;
+        return float4(shaded,coverage);
     }
     if (color.a <= skyAlphaThreshold.y)
         discard;

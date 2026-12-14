@@ -1513,15 +1513,16 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
                         const MeshCamera batchData{viewProj,glm::vec4(extent.minimum,extent.maximum),
                             {_pwGrassOffset+batch.first,_pwGrassSwayOffset+batch.first,1,_pwGrassTintOffset+batch.first}};
                         SDL_PushGPUVertexUniformData(commandBuffer,0,&batchData,sizeof(batchData));
+                        const bool softEdge=config.pwCleanFoliage&&config.pwFoliageEdgeSoftness>0.001f;
                         const std::array<glm::vec4,3> settings{{{Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(),0.30f,config.pwSoftLighting,0.0f},
-                            {camera.GetOrigin(Camera::Interpolation::Current),0.0f},{0,0,1,asset.luma}}};
+                            {camera.GetOrigin(Camera::Interpolation::Current),0.0f},{0,0,softEdge?2.0f+std::clamp(config.pwFoliageEdgeSoftness,0.0f,1.0f):1.0f,asset.luma}}};
                         SDL_PushGPUFragmentUniformData(commandBuffer,0,settings.data(),sizeof(settings));
-                        DrawGeometry(renderPass,pipelines.vegetation.at(1),*asset.geometry,batch.count);
+                        DrawGeometry(renderPass,pipelines.vegetation.at(softEdge?3:1),*asset.geometry,batch.count);
                     }
                 }else {
                     const auto mesh=meshes.Handle(_pwGrassMesh);
                     DrawMeshPrimitives(commandBuffer,renderPass,*mesh,pipelines.vegetation,_pwGrassCount,
-                        std::numeric_limits<uint8_t>::max(),false,false,false,camera.GetOrigin(Camera::Interpolation::Current));
+                        std::numeric_limits<uint8_t>::max(),false,false,false,camera.GetOrigin(Camera::Interpolation::Current),true);
                 }
             }
 		}
@@ -1651,6 +1652,7 @@ bool RendererSdl3Gpu::LoadLocalVegetation(int slot,uint32_t reload,std::string& 
         }
         asset.luma=alphaSum>0?std::max(0.05f,float(lumaSum/alphaSum)):0.5f;
         if(!hasTransparent||!hasOpaque)throw std::runtime_error("Vegetation PNG must have visible foliage and a transparent background");
+        pw::PadTransparentRGB(image.rgba,image.width,image.height);
         VertexDecl decl;
         decl.emplace_back(VertexAttrib::Attribute::Position,3,VertexAttrib::Type::Float);
         decl.emplace_back(VertexAttrib::Attribute::TexCoord0,2,VertexAttrib::Type::Float);
@@ -2239,13 +2241,15 @@ void RendererSdl3Gpu::DrawMeshPrimitives(SDL_GPUCommandBuffer* commandBuffer, SD
 			    {toSdl(material->handle),toSdl(material->samplerHandle)}};
 			SDL_BindGPUFragmentSamplers(renderPass,0,bindings,2);
 			const float threshold=clean?std::max(primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f,config.pwFoliageCutoff):(primitive.thresholdAlpha?primitive.alphaCutoutThreshold:0.0f);
+            const bool softEdge=clean&&!shadow&&config.pwFoliageEdgeSoftness>0.001f;
+            const float coverageMode=softEdge?2.0f+std::clamp(config.pwFoliageEdgeSoftness,0.0f,1.0f):((cutout||clean)?1.0f:0.0f);
 			const glm::vec4 skyAlpha {Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(),
 			                          shadow&&(cutout||clean)?std::max(0.25f,threshold):threshold,
 			                          shadow?0.0f:config.pwSoftLighting,
 			                          shadow?0.0f:config.pwSurfaceRelief};
-			const std::array<glm::vec4,3> materialSettings{{skyAlpha,{eye,pbr?std::clamp(config.pwPBRStrength,0.0f,1.0f):0.0f},{hasMap?1.0f:0.0f,std::clamp(config.pwPBRSpecular,0.0f,1.0f),(cutout||clean)?1.0f:0.0f,(!shadow&&!cutout&&!clean)?WeatherWetness():0.0f}}};
+			const std::array<glm::vec4,3> materialSettings{{skyAlpha,{eye,pbr?std::clamp(config.pwPBRStrength,0.0f,1.0f):0.0f},{hasMap?1.0f:0.0f,std::clamp(config.pwPBRSpecular,0.0f,1.0f),coverageMode,(!shadow&&!cutout&&!clean)?WeatherWetness():0.0f}}};
 			SDL_PushGPUFragmentUniformData(commandBuffer,0,materialSettings.data(),sizeof(materialSettings));
-			const auto pipelineIndex = (shadow||clean)?size_t(1):static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0);
+			const auto pipelineIndex = softEdge?size_t(3):((shadow||clean)?size_t(1):static_cast<size_t>(primitive.blend) * 2 + (primitive.depthWrite ? 1 : 0));
 			SDL_BindGPUGraphicsPipeline(renderPass, pipelines.at(pipelineIndex));
 			SDL_DrawGPUIndexedPrimitives(renderPass, primitive.indicesCount, instanceCount, primitive.indicesOffset, 0, 0);
 		}

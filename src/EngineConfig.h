@@ -70,6 +70,7 @@ struct EngineConfig
 	float pwSoftLighting {0.75f};
     bool pwGroundTrees {true},pwCleanFoliage {true};
     float pwFoliageCutoff {0.45f};
+    float pwFoliageEdgeSoftness {0.75f};
 	float pwHaze {0.38f};
 	float pwHazeDistance {320.0f};
 	float pwColorGrade {0.35f};
