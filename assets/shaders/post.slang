@@ -73,6 +73,21 @@ float3 shadowPosition(float2 uv,float z)
     float3 light=clip.xyz/max(clip.w,0.00001);
     return float3(light.x*0.5+0.5,0.5-light.y*0.5,light.z);
 }
+// At a silhouette the hardware derivatives can span a foreground object
+// and a distant background. Recover one-sided derivatives from the closer
+// depth on each axis, instead of dropping the shadow at the silhouette.
+float3 sameSurfaceShadowDerivative(float2 uv,float z,float3 receiver,float2 stepUV,float limit,out bool valid)
+{
+    float2 before=uv-stepUV,after=uv+stepUV;
+    float rawA=sceneDepth.SampleLevel(saturate(before),0).r;
+    float rawB=sceneDepth.SampleLevel(saturate(after),0).r;
+    float za=viewDepth(rawA),zb=viewDepth(rawB);
+    float da=(rawA>0.000001&&all(before>=0.0)&&all(before<=1.0)&&za<5000.0)?abs(za-z):1e8;
+    float db=(rawB>0.000001&&all(after>=0.0)&&all(after<=1.0)&&zb<5000.0)?abs(zb-z):1e8;
+    valid=min(da,db)<limit;
+    if(!valid)return float3(0,0,0);
+    return da<db?receiver-shadowPosition(before,za):shadowPosition(after,zb)-receiver;
+}
 float shadowCompareTexel(float2 uv,float3 receiver,float2 slope,float bias)
 {
     // The depth sampler is nearest/clamped. Compare at the actual texel centre.
@@ -273,9 +288,18 @@ float4 fragmentMain(VOut input) : SV_Target
         float2 slope=float2(0.0,0.0);
         float bias=settings.shadowInfo.z;
         float confidence=1.0;
-        // At object silhouettes a 2x2 quad can span unrelated surfaces.
-        // Use a bounded conservative fallback there, not the cross-edge slope.
-        if(abs(determinant)>1e-10 && depthJump<max(3.0,z*0.06))
+        const float depthLimit=max(3.0,z*0.06);
+        bool reliable=abs(determinant)>1e-10 && depthJump<depthLimit;
+        bool recovered=false;
+        if(!reliable&&raw>0.000001&&z<5000.0){
+            bool validX,validY;
+            dx=sameSurfaceShadowDerivative(uv,z,receiver,float2(settings.viewport.x,0),depthLimit,validX);
+            dy=sameSurfaceShadowDerivative(uv,z,receiver,float2(0,settings.viewport.y),depthLimit,validY);
+            determinant=dx.x*dy.y-dx.y*dy.x;
+            reliable=validX&&validY&&abs(determinant)>1e-10;
+            recovered=true;
+        }
+        if(reliable)
         {
             slope=float2(dx.z*dy.y-dy.z*dx.y,dx.x*dy.z-dy.x*dx.z)/determinant;
             float limit=settings.look.z;
@@ -285,14 +309,16 @@ float4 fragmentMain(VOut input) : SV_Target
             bias+=residual;
             // Extremely steep light-space receivers produce unreliable
             // comparisons. Fade the experimental terrain self-shadow here.
-            if(settings.shadowTuning.z>0.5)
+            if(settings.shadowTuning.z>0.5&&!recovered)
                 confidence=1.0-smoothstep(limit*0.6,limit*1.35,max(abs(slope.x),abs(slope.y)));
             slope=clamped;
         }
         else
         {
-            bias+=settings.look.w;
-            confidence=0.0; // No receiver shadow across an unrelated depth silhouette.
+            // A one-pixel or isolated receiver has no trustworthy gradient.
+            // Still compare its actual depth against the shadow map. A small
+            // bounded bias protects against acne without a forced unlit rim.
+            bias+=min(settings.look.w*0.25,settings.shadowInfo.z*0.5);
         }
         if(raw>0.000001&&z<5000.0)
             shadow=directionalShadow(receiver,slope,bias)*coastalWeight(uv,z)*confidence;
