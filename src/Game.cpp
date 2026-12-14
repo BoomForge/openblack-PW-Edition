@@ -469,7 +469,10 @@ bool Game::Initialize() noexcept
 		// If gui captures this input, do not propagate
 		if (!Locator::debugGui::value().ProcessEvents(event))
 		{
-			config.running = config.running && this->ProcessEvents(event);
+			if (config.running)
+			{
+				config.running = pw::ContinueRunning(config.running, this->ProcessEvents(event));
+			}
 			if (const auto device = GetInputDevice(event))
 			{
 				SetInputDevice(*device);
@@ -855,6 +858,9 @@ bool Game::Run() noexcept
 	Game::SetTime(config.timeOfDay);
 	Locator::time::value().Start();
 
+	// Start desktop runs before the first Update, independent of queued SDL events.
+	// Windowless mock runs retain their existing initialize-only behaviour.
+	config.running = pw::InitialRunState(Locator::windowing::has_value());
 	_frameCount = 0;
 	auto lastTime = std::chrono::high_resolution_clock::now();
 	auto& profiler = Locator::profiler::value();

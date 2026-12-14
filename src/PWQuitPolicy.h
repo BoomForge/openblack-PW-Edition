@@ -2,6 +2,16 @@
 
 namespace pw
 {
+constexpr bool InitialRunState(bool hasWindow) noexcept
+{
+	return hasWindow;
+}
+
+constexpr bool ContinueRunning(bool running, bool eventAccepted) noexcept
+{
+	return running && eventAccepted;
+}
+
 constexpr bool RequestQuitOnEscape(bool repeated) noexcept
 {
 	return !repeated;
