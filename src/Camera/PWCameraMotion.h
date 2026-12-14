@@ -4,6 +4,8 @@
  * Licensed under the GNU General Public License version 3.
  *******************************************************************************/
 #pragma once
+#include <array>
+#include <cmath>
 
 namespace openblack::camera
 {
@@ -23,5 +25,9 @@ struct PWCameraMotion
 	return {ctrl ? 0.0f : -longitudinal * delta * speed,
 	        lateral * delta * speed,
 	        ctrl ? longitudinal * delta : 0.0f};
+}
+// Translate along the actual view pitch instead of the horizontal plane.
+inline std::array<float,2> PWForwardComponents(float movement,float pitch){
+    return {movement*std::cos(pitch),movement*std::sin(pitch)};
 }
 } // namespace openblack::camera

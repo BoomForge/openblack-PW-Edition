@@ -70,3 +70,6 @@ Owner's art production: upgrade terrain/nature, then architecture, props, UI and
 
 ## Update after EVERY step
 Update relevant checkboxes/status, dates, evidence and next dependency. Keep incomplete items unchecked. Any new task gets a stable ID, scope, acceptance criteria and status. Use AGENTS.md mandatory procedure; preserve HANDOFF historical entries. A docs-only commit does not establish new engine acceptance.
+
+## R10 — Editor camera, photo and cinematic capture (P1 source preview; CI pending)
+Pitch-relative modern navigation; UI-free photo mode, configurable folder and PNG; editable coordinate/look-at waypoints, spline preview, path save/load, fixed-step frame recording and optional MP4 via FFmpeg. Pending CI, runtime capture, camera return, disk and performance tests. Future in-world handles, timeline, FOV keys, simulation-time determinism and optional live/audio capture. P2D weather dedicated run 49386645753 passed.

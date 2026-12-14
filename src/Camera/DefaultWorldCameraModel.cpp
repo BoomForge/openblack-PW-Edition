@@ -150,8 +150,9 @@ void DefaultWorldCameraModel::TiltZoom(glm::vec3& eulerAngles, float scalingFact
 		const auto clampedTan = glm::clamp(glm::tan(eulerAngles.y), 0.2f, 2.0f);
 		const auto localMovement = _keyBoardMoveDelta * glm::vec2(PWModernCamera() ? 1.0f : 1.0f / clampedTan, -1.0f) * scalingFactor * 0.001f;
 		const auto planarMovement = glm::vec2(glm::cos(-eulerAngles.x), glm::sin(-eulerAngles.x));
-		const auto offset = glm::vec3(localMovement.y * planarMovement.x - localMovement.x * planarMovement.y, 0.0,
-		                              glm::dot(localMovement, planarMovement));
+		const auto forward=PWModernCamera()?openblack::camera::PWForwardComponents(localMovement.x,eulerAngles.y):std::array<float,2>{localMovement.x,0};
+        const auto offset=glm::vec3(localMovement.y*planarMovement.x-forward[0]*planarMovement.y,forward[1],
+                                   forward[0]*planarMovement.x+localMovement.y*planarMovement.y);
 		_targetOrigin += offset;
 		_targetFocus += offset;
 		_focusAtClick += offset;
@@ -227,7 +228,8 @@ bool DefaultWorldCameraModel::ConstrainAltitude()
 	const auto minAltitude = k_FloatingHeight + Locator::terrainSystem::value().GetHeightAt(glm::xz(_targetOrigin));
 	if (_targetOrigin.y < minAltitude)
 	{
-		_targetOrigin.y = minAltitude;
+		if(PWModernCamera())_targetFocus.y+=minAltitude-_targetOrigin.y;
+        _targetOrigin.y = minAltitude;
 		hasBeenAdjusted = true;
 	}
 

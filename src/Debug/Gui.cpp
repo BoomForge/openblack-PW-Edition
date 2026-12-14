@@ -207,6 +207,7 @@ bool Gui::Loop() noexcept
 		window->WindowUpdate();
 	}
 	NewFrame();
+    if(Game::Instance()&&Game::Instance()->Capture().photo){ImGui::Render();_stealsFocus=false;return false;}
 	if (ShowMenu())
 	{
 		// Exit option selected
@@ -750,12 +751,50 @@ bool Gui::ShowMenu() noexcept
 
 		if (ImGui::BeginMenu("Capture"))
 		{
-			if (ImGui::Button("Capture"))
-			{
-				game.RequestScreenshot(_screenshotFilename);
-			}
-			ImGui::SameLine();
-			ImGui::InputText("Screenshot", &_screenshotFilename);
+            auto& capture=game.Capture();
+            ImGui::InputText("Capture folder",&capture.folder);
+            if(ImGui::Button("Take photo (F12)"))game.CapturePhoto();
+            if(ImGui::Button("Enter photo mode (F10)"))capture.photo=true;
+            ImGui::TextWrapped("Photo mode hides editor UI. F12 captures PNG; F10 or Esc exits.");
+            if(ImGui::BeginMenu("Cinematic camera / video")){
+                if(capture.encoding)ImGui::TextUnformatted("Encoding video...");
+                ImGui::SliderFloat("Seconds per segment",&capture.segment,0.5f,60,"%.1f");
+                ImGui::SliderInt("Video FPS",&capture.fps,24,60);
+                ImGui::Checkbox("Smooth spline",&capture.smooth);
+                auto& cam=Locator::camera::value();
+                if(capture.keys.size()<64&&ImGui::Button("Add current camera waypoint")){
+                    const auto p=cam.GetOrigin(),q=cam.GetFocus();
+                    capture.keys.push_back({{p.x,p.y,p.z},{q.x,q.y,q.z}});
+                }
+                ImGui::Text("%zu waypoints | %.1f seconds",capture.keys.size(),capture.keys.empty()?0.0f:(capture.keys.size()-1)*capture.segment);
+                for(size_t i=0;i<capture.keys.size();++i){
+                    ImGui::PushID(int(i));
+                    const auto title="Waypoint "+std::to_string(i+1);
+                    bool remove=false;
+                    if(ImGui::TreeNode(title.c_str())){
+                        auto& k=capture.keys[i];
+                        ImGui::DragFloat3("Position XYZ",k.eye.data(),0.5f);
+                        ImGui::DragFloat3("Look at XYZ",k.focus.data(),0.5f);
+                        if(ImGui::Button("Replace with current view")){const auto p=cam.GetOrigin(),q=cam.GetFocus();k={{p.x,p.y,p.z},{q.x,q.y,q.z}};}
+                        if(ImGui::Button("Jump to waypoint")&&pw::ValidCaptureKey(k))cam.SetOrigin({k.eye[0],k.eye[1],k.eye[2]}).SetFocus({k.focus[0],k.focus[1],k.focus[2]});
+                        if(i>0&&ImGui::Button("Move earlier"))std::swap(capture.keys[i],capture.keys[i-1]);
+                        if(ImGui::Button("Remove waypoint"))remove=true;
+                        ImGui::TreePop();
+                    }
+                    ImGui::PopID();
+                    if(remove){capture.keys.erase(capture.keys.begin()+i);break;}
+                }
+                ImGui::InputText("Camera path file",&capture.pathFilename);
+                auto path=std::filesystem::path(capture.pathFilename);
+                if(path.is_relative())path=std::filesystem::path(capture.folder)/path;
+                if(ImGui::Button("Save camera path"))pw::SaveCapturePath(path,capture.keys,capture.segment,capture.fps,capture.smooth,capture.status);
+                if(ImGui::Button("Load camera path"))pw::LoadCapturePath(path,capture.keys,capture.segment,capture.fps,capture.smooth,capture.status);
+                if(ImGui::Button("Preview path"))game.StartCameraPath(false);
+                if(ImGui::Button("Record path to video"))game.StartCameraPath(true);
+                ImGui::TextWrapped("Recording uses current window resolution and fixed camera frames. Esc stops. FFmpeg encodes MP4 if installed; PNG frames remain. Silent video; keep window size unchanged.");
+                ImGui::EndMenu();
+            }
+            if(!capture.status.empty())ImGui::TextWrapped("%s",capture.status.c_str());
 			ImGui::EndMenu();
 		}
 

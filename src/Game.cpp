@@ -10,6 +10,7 @@
 #include "Game.h"
 
 #include <string>
+#include <cstdio>
 
 #include <LHVM.h>
 #include <SDL3/SDL.h>
@@ -124,6 +125,7 @@ Game::Game(Arguments&& args) noexcept
 
 Game::~Game() noexcept
 {
+    if(_captureEncoder)SDL_DestroyProcess(_captureEncoder);
 	ShutDownServices();
 	SDL_Quit(); // todo: move to GameWindow
 	spdlog::shutdown();
@@ -199,7 +201,14 @@ bool Game::ProcessEvents(const SDL_Event& event) noexcept
 	case SDL_EVENT_KEY_DOWN:
 		switch (event.key.key)
 		{
-		case SDLK_ESCAPE:
+		case SDLK_F10:
+            if(!event.key.repeat&&!_capture.playing)_capture.photo=!_capture.photo;
+            break;
+        case SDLK_F12:
+            if(!event.key.repeat)CapturePhoto();
+            break;
+        case SDLK_ESCAPE:
+            if(_capture.playing||_capture.photo){if(!event.key.repeat){if(_capture.playing)StopCameraPath();else _capture.photo=false;}break;}
 			if (pw::RequestQuitOnEscape(event.key.repeat) &&
 			    pw::ConfirmEditorQuit(reinterpret_cast<SDL_Window*>(window.GetHandle())))
 			{
@@ -365,7 +374,7 @@ bool Game::Update() noexcept
 		{
 			Locator::events::value().Create<SDL_Event>(e);
 		}
-		camera.HandleActions(deltaTime);
+		if(!_capture.playing)camera.HandleActions(deltaTime);
 	}
 
 	if (!config.running)
@@ -382,7 +391,9 @@ bool Game::Update() noexcept
 		}
 	}
 
-	camera.Update(deltaTime);
+	PollCaptureEncoder();
+    if(_capture.playing)UpdateCaptureCamera(std::chrono::duration<float>(deltaTime).count());
+    else camera.Update(deltaTime);
 	Locator::cameraBookmarkSystem::value().Update(deltaTime);
 
 	// Update Game Logic in Registry
@@ -897,6 +908,7 @@ bool Game::Run() noexcept
 				_requestScreenshot.reset();
 			}
 			Locator::rendererInterface::value().DrawScene(drawDesc);
+            FinishCaptureFrame();
 		}
 
 		{
@@ -912,6 +924,7 @@ bool Game::Run() noexcept
 
 bool Game::LoadMap(const std::filesystem::path& path) noexcept
 {
+    if(_capture.playing)StopCameraPath(false);
 	auto& fileSystem = Locator::filesystem::value();
 
 	if (!fileSystem.Exists(path))
@@ -993,4 +1006,95 @@ void Game::SetTime(float time) noexcept
 void Game::RequestScreenshot(const std::filesystem::path& path) noexcept
 {
 	_requestScreenshot = std::make_pair(_frameCount, path);
+}
+
+void Game::CapturePhoto() noexcept
+{
+    if(_capture.playing||_requestScreenshot||!_capture.pending.empty())return;
+    try{
+        const auto folder=std::filesystem::absolute(_capture.folder);
+        std::filesystem::create_directories(folder);
+        _capture.pending=pw::UniqueCapture(folder,"photo-",".png");
+        RequestScreenshot(_capture.pending);
+        _capture.status="Capturing photo";
+    }catch(const std::exception& e){_capture.status=e.what();}
+}
+void Game::StartCameraPath(bool record) noexcept
+{
+    if(_capture.playing||_capture.encoding||_requestScreenshot||!_capture.pending.empty())return;
+    try{
+        if(!pw::ValidCapturePath(_capture.keys,_capture.segment,_capture.fps))throw std::runtime_error("Use 2-64 valid poses, total duration <=180 seconds");
+        if(record){
+            const auto folder=std::filesystem::absolute(_capture.folder);
+            std::filesystem::create_directories(folder);
+            _capture.take=pw::UniqueCapture(folder,"video-","");
+            if(!std::filesystem::create_directory(_capture.take))throw std::runtime_error("Cannot create take directory");
+            std::string status;
+            if(!pw::SaveCapturePath(_capture.take/"camera.pwcam",_capture.keys,_capture.segment,_capture.fps,_capture.smooth,status))throw std::runtime_error(status);
+        }
+        _capture.elapsed=0;_capture.frame=0;
+        _capture.total=pw::CaptureFrames(_capture.keys.size(),_capture.segment,_capture.fps);
+        _capture.playing=true;_capture.recording=record;_capture.photo=true;
+        _capture.status=record?"Recording fixed-step frames (Esc finishes)":"Previewing camera path (Esc stops)";
+    }catch(const std::exception& e){_capture.status=e.what();}
+}
+void Game::UpdateCaptureCamera(float dt) noexcept
+{
+    auto& c=_capture;
+    auto& camera=Locator::camera::value();
+    const float duration=float(c.keys.size()-1)*c.segment;
+    const float at=c.recording?float(c.frame)/c.fps:c.elapsed;
+    const auto k=pw::SampleCapturePath(c.keys,std::min(at,duration),c.segment,c.smooth);
+    camera.SetOrigin({k.eye[0],k.eye[1],k.eye[2]}).SetFocus({k.focus[0],k.focus[1],k.focus[2]});
+    if(c.recording){
+        try{
+            char name[40];std::snprintf(name,sizeof(name),"frame-%06u.png",c.frame);
+            c.pending=c.take/name;
+            RequestScreenshot(c.pending);
+        }catch(const std::exception& e){StopCameraPath(false);c.status=e.what();}
+    }else if(c.elapsed>=duration)StopCameraPath(false);
+    else c.elapsed=std::min(duration,c.elapsed+std::clamp(dt,0.0f,0.1f));
+}
+void Game::FinishCaptureFrame() noexcept
+{
+    auto& c=_capture;
+    if(c.pending.empty())return;
+    try{
+        const auto saved=c.pending;c.pending.clear();
+        if(!std::filesystem::is_regular_file(saved)||std::filesystem::file_size(saved)==0){
+            if(c.recording)StopCameraPath(false);
+            c.status="Capture failed: "+saved.string();return;
+        }
+        if(c.recording){
+            ++c.frame;
+            if(c.frame>=c.total)StopCameraPath();
+        }else c.status="Photo saved: "+saved.string();
+    }catch(const std::exception& e){StopCameraPath(false);c.status=e.what();}
+}
+void Game::StopCameraPath(bool encode) noexcept
+{
+    auto& c=_capture;
+    const bool record=c.recording;
+    c.playing=false;c.recording=false;c.photo=false;c.pending.clear();
+    _requestScreenshot.reset();
+    if(!record){c.status="Camera preview stopped";return;}
+    c.status="Frames saved: "+c.take.string();
+    if(!encode||c.frame==0||_captureEncoder)return;
+    try{
+        const auto input=(c.take/"frame-%06d.png").string(),output=(c.take/"video.mp4").string(),fps=std::to_string(c.fps);
+        // No shell: paths with spaces are passed as independent arguments.
+        const char* args[]={"ffmpeg","-nostdin","-hide_banner","-loglevel","error","-n","-framerate",fps.c_str(),"-i",input.c_str(),"-vf","pad=ceil(iw/2)*2:ceil(ih/2)*2","-c:v","libx264","-preset","fast","-pix_fmt","yuv420p","-movflags","+faststart",output.c_str(),nullptr};
+        _captureEncoder=SDL_CreateProcess(args,false);
+        c.encoding=_captureEncoder!=nullptr;
+        c.status=c.encoding?"Encoding MP4; source frames retained":"FFmpeg unavailable; PNG sequence retained: "+c.take.string();
+    }catch(const std::exception& e){c.status=e.what();}
+}
+void Game::PollCaptureEncoder() noexcept
+{
+    if(!_captureEncoder)return;
+    int exit=0;
+    if(SDL_WaitProcess(_captureEncoder,false,&exit)){
+        SDL_DestroyProcess(_captureEncoder);_captureEncoder=nullptr;_capture.encoding=false;
+        _capture.status=exit==0?"Video saved: "+(_capture.take/"video.mp4").string():"MP4 encoding failed; frames retained: "+_capture.take.string();
+    }
 }
