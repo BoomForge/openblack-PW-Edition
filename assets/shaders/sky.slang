@@ -123,5 +123,17 @@ float4 fragmentMain(VOut input) : SV_Target
         base.rgb=lerp(base.rgb,lerp(float3(0.12,0.15,0.20),float3(0.66,0.70,0.73),saturate(timeOfDay*0.5)),
             horizon*sky.atmosphere.x*sky.state.z*0.65);
     }
+    if(sky.atmosphere.y>0.001){
+        float3 ray=normalize(input.worldPosition-sky.eyeAltitude.xyz+float3(0.00001,0,0));
+        float2 direction=sky.atmosphere.zw;
+        float forward=dot(ray.xz,direction);
+        float side=dot(ray.xz,float2(-direction.y,direction.x));
+        float height=ray.y;
+        float t=saturate((height-0.045)/0.52);
+        float zig=sin(t*26.0)*0.018+sin(t*61.0)*0.007;
+        float bolt=(1.0-smoothstep(0.0015,0.006,abs(side-zig)))*smoothstep(0.02,0.07,height)*(1.0-smoothstep(0.48,0.60,height))*step(0.0,forward);
+        base.rgb=lerp(base.rgb,float3(0.85,0.9,1),sky.atmosphere.y*0.24);
+        base.rgb=lerp(base.rgb,float3(0.96,0.98,1),bolt*saturate(sky.atmosphere.y*2.2));
+    }
     return base;
 }

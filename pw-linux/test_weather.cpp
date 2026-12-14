@@ -3,6 +3,12 @@
 int main(){
     using namespace pw;
     WeatherController a,b;
+    assert(WetnessStep(0,1,1)>0&&WetnessStep(1,0,1)<1);
+    StormEffects storm;assert(!storm.Update(0,true,1,1,true,12,true)&&storm.flash==1);
+    bool thunder=false;for(int i=0;i<20;++i)thunder|=storm.Update(0.25f,true,1,1,true,12,false);
+    assert(thunder&&storm.flash==0&&storm.wetness>0);
+    assert(!storm.Update(0,false,0,0,false,12,false)&&storm.wetness==0);
+    const auto pcm=BuildThunderPCM();assert(pcm.size()==88200&&pcm==BuildThunderPCM()&&*std::max_element(pcm.begin(),pcm.end())>100);
     assert(RainChunkSeed(1,2,3,4)==RainChunkSeed(1,2,3,4)&&RainChunkSeed(1,2,3,4)!=RainChunkSeed(2,2,3,4));
     assert(RainStreakCount(0,1)==0&&RainStreakCount(1,1)==324&&RainStreakCount(1,2)==324);
     assert(FogRayDensity(100,200,0,40)==0&&FogRayDensity(0,0,0,40)==1);

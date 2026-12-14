@@ -112,6 +112,10 @@ struct EngineConfig
     bool pwRainStreaks {true},pwRainSplashes {true};
     float pwRainDensity {0.85f},pwSplashDensity {0.65f},pwSplashRadius {48.0f};
     uint32_t pwRainStreakCount {0},pwRainSplashCount {0};
+    bool pwWetSurfaces {true},pwCloudShadows {true},pwLightning {true},pwThunder {true};
+    float pwWetnessStrength {0.75f},pwCloudShadowStrength {0.35f},pwLightningStrength {0.45f},pwThunderVolume {0.55f};
+    uint32_t pwTestLightning {0},pwThunderEvent {0};
+    float pwSurfaceWetness {0};
 	float pwContrast {0.18f};
 	int pwShadowQuality {1}; // 0 off, 1 512, 2 1024, 3 2048
 	float pwShadowStrength {0.62f};

@@ -70,6 +70,45 @@ inline uint32_t RainChunkSeed(int x,int y,int z,uint32_t seed){return WeatherHas
 inline unsigned RainStreakCount(float amount,float density){
     return unsigned(std::lround(kRainStreakCap*std::clamp(amount*density,0.0f,1.0f)));
 }
+inline float WetnessStep(float wet,float rain,float dt){
+    const float target=std::clamp(rain*1.5f,0.0f,1.0f);
+    return std::clamp(wet+(target-wet)*(1-std::exp(-std::max(dt,0.0f)/(target>wet?8.0f:45.0f))),0.0f,1.0f);
+}
+struct StormEffects {
+    float wetness=0,flash=0,untilStrike=5,thunderDelay=-1,azimuth=0;
+    uint32_t strikes=0;
+    bool Update(float dt,bool active,float rain,float storm,bool lightning,uint32_t seed,bool test){
+        if(!active){*this={};return false;}
+        wetness=WetnessStep(wetness,rain,dt);
+        flash=std::max(0.0f,flash-dt*4.0f);
+        bool thunder=false;
+        if(thunderDelay>=0){thunderDelay-=dt;if(thunderDelay<0)thunder=true;}
+        if(!lightning){flash=0;thunderDelay=-1;untilStrike=5;return false;}
+        if(storm>0.7f)untilStrike-=dt;else untilStrike=5;
+        if(test||(storm>0.7f&&untilStrike<=0)){
+            const auto id=WeatherHash(seed^++strikes);
+            azimuth=WeatherRandom(id)*6.2831853f;flash=1;
+            thunderDelay=0.7f+WeatherRandom(id+1)*2.8f;
+            untilStrike=10+WeatherRandom(id+2)*17;
+        }
+        return thunder;
+    }
+};
+inline std::vector<int16_t> BuildThunderPCM(){
+    constexpr int rate=22050,count=rate*4;
+    std::vector<int16_t> samples(count);
+    float low=0,mid=0;
+    for(int i=0;i<count;++i){
+        const float t=float(i)/rate;
+        const float white=2*WeatherRandom(uint32_t(i)+0x531b23u)-1;
+        low+=0.018f*(white-low);mid+=0.09f*(white-mid);
+        const float attack=std::min(1.0f,t*22);
+        const float envelope=attack*std::exp(-t*1.1f)*(0.70f+0.30f*std::sin(t*7.0f)*std::sin(t*7.0f));
+        const float crack=mid*std::exp(-t*13.0f)*1.4f;
+        samples[i]=int16_t(std::lround(std::clamp((low*4.5f+mid*1.0f)*envelope+crack*attack,-0.9f,0.9f)*32767));
+    }
+    return samples;
+}
 // Integral of a ground-level density that declines linearly to zero at fogTop.
 inline float FogPrimitive(float y,float base,float thickness){
     const float h=y-base;

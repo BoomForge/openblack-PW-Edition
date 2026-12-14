@@ -16,10 +16,13 @@ struct PostSettings {
     float4 finish; // saturation, temperature, vignette, spare
     float4 dof; // strength, start distance, fade distance, spare
     float4 lowFog; // strength, height above base, base, distance
+    float4 cloudShadow; // strength, coverage, altitude, scale
+    float4 weatherFlow; // UV offset, lightning, spare
 }
 [[vk::binding(0, 2)]] Sampler2D sceneColor;
 [[vk::binding(1, 2)]] Sampler2D sceneDepth;
 [[vk::binding(2, 2)]] Sampler2D shadowDepth;
+[[vk::binding(3, 2)]] Sampler2D cloudNoise;
 [[vk::binding(0, 3)]] ConstantBuffer<PostSettings> settings;
 
 [shader("vertex")]
@@ -323,6 +326,21 @@ float4 fragmentMain(VOut input) : SV_Target
             }
         }
     }
+    if(settings.cloudShadow.x>0.001){
+        float raw=sceneDepth.SampleLevel(uv,0).r;
+        float z=viewDepth(raw);
+        if(raw>0.000001&&z<5000.0){
+            float2 ndc=float2(uv.x*2.0-1.0,1.0-uv.y*2.0);
+            float3 p=float3(ndc.x*z/settings.coast.x,ndc.y*z/settings.coast.y,z);
+            float3 world=(settings.viewCol0*p.x+settings.viewCol1*p.y+settings.viewCol2*p.z+settings.viewCol3).xyz;
+            float2 projected=world.xz+float2(-0.55,-0.38)*max(0.0,settings.cloudShadow.z-world.y)/0.65;
+            float2 at=projected/max(settings.cloudShadow.w,1.0)-settings.weatherFlow.xy;
+            float shape=cloudNoise.SampleLevel(at,1).r*0.76+cloudNoise.SampleLevel(at*2.0+float2(0.31,0.57),1).g*0.24;
+            float threshold=lerp(0.78,0.27,settings.cloudShadow.y);
+            float mask=smoothstep(threshold-0.035,threshold+0.075,shape);
+            result*=1.0-settings.cloudShadow.x*mask*saturate(settings.environment.x*0.5)*(1.0-smoothstep(3500.0,5000.0,z));
+        }
+    }
     if(settings.lowFog.x>0.001){
         float raw=sceneDepth.SampleLevel(uv,0).r;
         float z=raw>0.000001?min(viewDepth(raw),5000.0):5000.0;
@@ -354,5 +372,6 @@ float4 fragmentMain(VOut input) : SV_Target
     float2 centered=uv*2.0-1.0;
     float vignette=smoothstep(0.35,1.65,dot(centered,centered));
     result*=1.0-vignette*saturate(settings.finish.z)*0.4;
+    if(settings.weatherFlow.z>0.001)result=lerp(result,float3(0.78,0.85,0.98),settings.weatherFlow.z*0.55);
     return float4(saturate(result),1.0);
 }

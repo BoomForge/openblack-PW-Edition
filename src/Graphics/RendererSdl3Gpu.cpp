@@ -707,6 +707,11 @@ float RendererSdl3Gpu::WeatherLight() const noexcept
 {
     return _pwWeather.active?1.0f-0.55f*_pwWeather.sample.darkness:1.0f;
 }
+float RendererSdl3Gpu::WeatherWetness() const noexcept
+{
+    const auto& cfg=Locator::config::value();
+    return _pwWeather.active&&cfg.pwWetSurfaces?_pwStorm.wetness*cfg.pwWetnessStrength:0.0f;
+}
 void RendererSdl3Gpu::UpdateWeather() noexcept
 {
     auto& cfg=Locator::config::value();
@@ -733,6 +738,12 @@ void RendererSdl3Gpu::UpdateWeather() noexcept
         _pwCloudOffset+=glm::vec2(std::cos(angle),std::sin(angle))*rate;
         _pwCloudOffset=glm::vec2(_pwCloudOffset.x-std::floor(_pwCloudOffset.x),_pwCloudOffset.y-std::floor(_pwCloudOffset.y));
     }
+    const bool test=cfg.pwTestLightning!=_pwTestLightning;
+    _pwTestLightning=cfg.pwTestLightning;
+    const bool thunder=_pwStorm.Update(dt,enabled,_pwWeather.sample.rain,_pwWeather.sample.rain*_pwWeather.sample.wind,
+        cfg.pwLightning,uint32_t(cfg.pwWeatherSeed),test);
+    if(thunder&&cfg.pwThunder)++cfg.pwThunderEvent;
+    cfg.pwSurfaceWetness=WeatherWetness();
     cfg.pwWeatherCurrentTarget=_pwWeather.target;
     cfg.pwWeatherCoverage=_pwWeather.sample.coverage;cfg.pwWeatherWind=_pwWeather.sample.wind;cfg.pwWeatherRain=_pwWeather.sample.rain;
     cfg.pwWeatherCloudReady=bool(_pwCloudNoise);
@@ -1050,6 +1061,8 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	const float dof=_depthSampleable?std::clamp(config.pwDistanceDOF,0.0f,1.0f):0.0f;
 	const float haze=_depthSampleable?std::clamp(config.pwHaze,0.0f,1.0f):0.0f;
     const float lowFog=_depthSampleable&&_pwWeather.active?std::clamp(config.pwFogDensity*_pwWeather.sample.fog,0.0f,1.0f):0.0f;
+    const float cloudShadow=_depthSampleable&&_pwWeather.active&&config.pwCloudShadows&&_pwCloudNoise?config.pwCloudShadowStrength*config.pwCloudOpacity:0.0f;
+    const float lightning=_pwWeather.active&&config.pwLightning?_pwStorm.flash*config.pwLightningStrength:0.0f;
 	const float grade=std::clamp(config.pwColorGrade,0.0f,1.0f);
 	const float glow=std::clamp(config.pwGlow,0.0f,1.0f);
 	const float contrast=std::clamp(config.pwContrast,-1.0f,1.0f);
@@ -1060,7 +1073,7 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 	float shadowBias=0.0f, shadowGradientLimit=0.0f, shadowFallbackBias=0.0f, shadowTransition=0.0f;
 	bool shadowReady=false;
 	bool hdr=config.pwHDR&&_hdrAvailable;
-	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||lowFog>0.001f||dof>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||std::abs(config.pwSaturation)>0.001f||std::abs(config.pwTemperature)>0.001f||config.pwVignette>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
+	bool post=_postPipeline&&!mainDesc.frameBuffer&&(hdr||config.pwPostAA||ao>0.001f||haze>0.001f||lowFog>0.001f||cloudShadow>0.001f||lightning>0.001f||dof>0.001f||grade>0.001f||glow>0.001f||std::abs(contrast)>0.001f||std::abs(config.pwSaturation)>0.001f||std::abs(config.pwTemperature)>0.001f||config.pwVignette>0.001f||(shadowSize&&shadowStrength>0.001f))&&resolution.x<=65535&&resolution.y<=65535;
 	const auto sdrFormat=fromSdl(SDL_GetGPUSwapchainTextureFormat(_gpuDevice.get(),reinterpret_cast<SDL_Window*>(window.GetHandle())));
 	const auto sceneFormat=hdr?TextureFormat::RGBA16F:sdrFormat;
 	if(post&&(!_postScene||glm::uvec2(_postScene->resolution)!=resolution||_postScene->colorFormat!=sceneFormat))
@@ -1131,15 +1144,17 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 			SDL_SubmitGPUCommandBuffer(cmdBufferMain);
 			return;
 		}
-		const SDL_GPUTextureSamplerBinding bindings[3]={
+		const auto& cloudShadowTex=_pwCloudNoise?*_pwCloudNoise:*_whiteTexture;
+        const SDL_GPUTextureSamplerBinding bindings[4]={
 		    {toSdl(_postScene->colorAttachment),toSdl(_postScene->colorSampler)},
 		    {_depthSampleable?_depthStencil:toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)},
-		    {shadowReady?_shadowDepth:toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)}
+		    {shadowReady?_shadowDepth:toSdl(_whiteTexture->handle),toSdl(_whiteTexture->samplerHandle)},
+            {toSdl(cloudShadowTex.handle),toSdl(cloudShadowTex.samplerHandle)}
 		};
-		SDL_BindGPUFragmentSamplers(pass,0,bindings,3);
+		SDL_BindGPUFragmentSamplers(pass,0,bindings,4);
 		const auto& proj=drawDesc.camera->GetProjectionMatrix();
 		const auto inverseView=glm::inverse(drawDesc.camera->GetViewMatrix(Camera::Interpolation::Current));
-		const std::array<glm::vec4,20> settings{{
+		const std::array<glm::vec4,22> settings{{
 		    {1.0f/resolution.x,1.0f/resolution.y,config.pwPostAA?1.0f:0.0f,ao},
 		    {proj[2][2],proj[3][2],proj[2][3],proj[3][3]},
 		    {haze,std::clamp(config.pwHazeDistance,50.0f,2000.0f),grade,glow},
@@ -1153,7 +1168,9 @@ void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 		    {shadowTransition,config.pwShadowDebug&&shadowReady?1.0f:0.0f,config.pwTerrainCastsShadows?1.0f:0.0f,config.pwShadowQuality>=3?1.0f:0.0f},
 		    {config.pwSaturation,config.pwTemperature,config.pwVignette,0.0f},
 		    {dof,std::clamp(config.pwDOFStart,50.0f,1500.0f),std::clamp(config.pwDOFRange,100.0f,2000.0f),0.0f},
-            {lowFog,std::clamp(config.pwFogHeight,5.0f,150.0f),0.0f,std::clamp(config.pwFogDistance,40.0f,600.0f)}
+            {lowFog,std::clamp(config.pwFogHeight,5.0f,150.0f),0.0f,std::clamp(config.pwFogDistance,40.0f,600.0f)},
+            {cloudShadow,_pwWeather.sample.coverage,config.pwCloudAltitude,config.pwCloudScale},
+            {_pwCloudOffset.x,_pwCloudOffset.y,lightning,0}
 		}};
 		SDL_PushGPUFragmentUniformData(cmdBufferMain,0,settings.data(),sizeof(settings));
 		DrawGeometry(pass,_postPipeline,*_spriteQuad);
@@ -1350,7 +1367,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType()*WeatherLight(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness)*materialConfig.pwTerrainBumpAmount,
 			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness)*materialConfig.pwTerrainDetailAmount, shadow?0.0f:materialConfig.pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
-			std::array<glm::vec4,75> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0},
+			std::array<glm::vec4,75> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,!shadow?WeatherWetness():0.0f,0},
 			    {std::clamp(materialConfig.pwTerrainTextureScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainBumpScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainDetailScale,1.0f,64.0f),0.0f}}};
 			for(unsigned slot=0;slot<256;++slot)
 				terrainSettings[4+slot/4][slot%4]=original?pw::kTerrainOriginal:island.PWLayerTiling(slot);
@@ -2041,7 +2058,7 @@ void RendererSdl3Gpu::DrawSky(SDL_GPUCommandBuffer* commandBuffer, SDL_GPURender
         {sky.GetCurrentSkyType(),cfg.skyAlignment+1.0f,clouds?cfg.pwCloudOpacity:0.0f,sample.coverage},
         {camera.GetOrigin(Camera::Interpolation::Current),cfg.pwCloudAltitude},
         {_pwCloudOffset.x,_pwCloudOffset.y,cfg.pwCloudScale,sample.darkness},
-        {sample.fog,0,0,0}
+        {sample.fog,_pwWeather.active&&cfg.pwLightning?_pwStorm.flash*cfg.pwLightningStrength:0.0f,std::cos(_pwStorm.azimuth),std::sin(_pwStorm.azimuth)}
     }};
     const auto& texture=sky.GetTexture();
     const auto& cloudTexture=clouds?*_pwCloudNoise:*_whiteTexture;

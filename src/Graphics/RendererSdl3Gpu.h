@@ -153,6 +153,9 @@ private:
     Texture2dUniquePtr _pwCloudNoise;
     bool _pwCloudAttempted=false;
     pw::WeatherController _pwWeather;
+    pw::StormEffects _pwStorm;
+    uint32_t _pwTestLightning=0;
+    float WeatherWetness() const noexcept;
     double _pwWeatherLastTime=0;
     glm::vec2 _pwCloudOffset{0};
     uint32_t _pwWeatherApplyNow=0;

@@ -220,7 +220,7 @@ float4 fragmentMain(VOut input) : SV_Target
         float3 light=normalize(float3(-0.55,0.65,-0.38));
         float height=dot(color,float3(0.299,0.587,0.114));
         n=reliefNormal(n,input.worldPosition,height,0.30*(1.0-smoothstep(120.0,600.0,abs(input.distance))));
-        float3 lit=pbrLight(color,n,v,light,0.86,0.0,saturate(terrain.skyAndBump.x/2.0),terrain.surface.x);
+        float3 lit=pbrLight(color,n,v,light,lerp(0.86,0.38,terrain.surface.z),0.0,saturate(terrain.skyAndBump.x/2.0),terrain.surface.x);
         color=lerp(color,lit,saturate(terrain.eyeAndPBR.w)*smoothstep(0.0,1.0,input.waterAlpha));
     }
     color *= lerp(1.0, bumpTexture.Sample(input.materialUv*terrain.tiling.y).r * 2.0, terrain.skyAndBump.y);
@@ -232,5 +232,14 @@ float4 fragmentMain(VOut input) : SV_Target
     float4 footprint = footprintTexture.Sample(input.footprintUv);
     color = lerp(color, footprint.rgb, footprint.a);
     color *= lerp(0.25, clamp(input.lightLevel * 2.0, 0.5, 1.0), terrain.skyAndBump.x / 2.0);
+    if(terrain.surface.z>0.001){
+        float wet=terrain.surface.z*smoothstep(0.6,1.0,input.waterAlpha);
+        float3 n=surfaceNormal;
+        float3 v=normalize(terrain.eyeAndPBR.xyz-input.worldPosition+float3(0.00001,0,0));
+        float3 h=normalize(v+normalize(float3(-0.55,0.65,-0.38))+float3(0.00001,0,0));
+        float sheen=pow(saturate(dot(n,h)),24.0)*0.16;
+        float puddle=0.35+0.65*smoothstep(0.7,1.0,n.y);
+        color=color*(1.0-wet*0.23)+sheen*wet*puddle;
+    }
     return float4(color, input.waterAlpha);
 }

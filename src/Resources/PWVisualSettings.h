@@ -71,6 +71,14 @@
     X(float,pwRainDensity,0,1) \
     X(float,pwSplashDensity,0,1) \
     X(float,pwSplashRadius,15,90) \
+    X(bool,pwWetSurfaces,0,1) \
+    X(bool,pwCloudShadows,0,1) \
+    X(bool,pwLightning,0,1) \
+    X(bool,pwThunder,0,1) \
+    X(float,pwWetnessStrength,0,1) \
+    X(float,pwCloudShadowStrength,0,1) \
+    X(float,pwLightningStrength,0,1) \
+    X(float,pwThunderVolume,0,1) \
     X(float,pwContrast,-1,1) \
     X(int,pwShadowQuality,0,4) \
     X(float,pwShadowStrength,0,1) \

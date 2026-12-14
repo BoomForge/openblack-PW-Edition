@@ -694,7 +694,17 @@ bool Gui::ShowMenu() noexcept
                 edited |= ImGui::SliderFloat("Splash density",&graphics.pwSplashDensity,0,1,"%.2f");
                 edited |= ImGui::SliderFloat("Splash radius",&graphics.pwSplashRadius,15,90,"%.0f");
                 ImGui::Text("Rain budget estimate: %u / 324 | splashes: %u / 96",graphics.pwRainStreakCount,graphics.pwRainSplashCount);
-                ImGui::TextWrapped("Rain uses world-space chunks; ground splashes sample actual terrain near camera focus. Low fog uses height-dependent density. Save as Custom to retain.");
+                edited |= ImGui::Checkbox("Surface wetness",&graphics.pwWetSurfaces);
+                edited |= ImGui::SliderFloat("Wetness strength",&graphics.pwWetnessStrength,0,1,"%.2f");
+                ImGui::Text("Current wetness: %.0f%%",graphics.pwSurfaceWetness*100);
+                edited |= ImGui::Checkbox("Moving cloud shadows",&graphics.pwCloudShadows);
+                edited |= ImGui::SliderFloat("Cloud shadow strength",&graphics.pwCloudShadowStrength,0,1,"%.2f");
+                edited |= ImGui::Checkbox("Storm lightning",&graphics.pwLightning);
+                edited |= ImGui::SliderFloat("Lightning intensity",&graphics.pwLightningStrength,0,1,"%.2f");
+                edited |= ImGui::Checkbox("Delayed thunder",&graphics.pwThunder);
+                edited |= ImGui::SliderFloat("Thunder volume",&graphics.pwThunderVolume,0,1,"%.2f");
+                if(ImGui::Button("Test lightning and thunder"))++graphics.pwTestLightning;
+                ImGui::TextWrapped("World-space rain, actual terrain impacts, gradual wetness, projected moving cloud shadows. Save as Custom to retain.");
                 ImGui::EndMenu();
             }
             if(ImGui::BeginMenu("Water / shoreline foam")){
