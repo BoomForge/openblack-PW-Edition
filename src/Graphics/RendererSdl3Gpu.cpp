@@ -758,13 +758,11 @@ void RendererSdl3Gpu::UpdateRain(const DrawSceneDesc& desc) noexcept
     if(!cfg.pwRainSplashes){_pwSplashes={};_pwSplashAccumulator=0;return;}
     const auto& cam=*desc.camera;
     const auto eye=cam.GetOrigin(Camera::Interpolation::Current);
-    const auto inverse=glm::inverse(cam.GetViewMatrix(Camera::Interpolation::Current));
-    const auto forward=glm::normalize(glm::vec3(inverse[2]));
-    const float look=std::clamp(eye.y/std::max(0.20f,-forward.y),8.0f,110.0f);
-    const glm::vec3 center=eye+forward*look;
+    const auto center=cam.GetFocus(Camera::Interpolation::Current);
     const glm::vec2 focus(center.x,center.z);
+    const auto viewProjection=cam.GetProjectionMatrix()*cam.GetViewMatrix(Camera::Interpolation::Current);
     const float radius=std::clamp(cfg.pwSplashRadius,15.0f,90.0f);
-    _pwSplashAccumulator=std::min(12.0f,_pwSplashAccumulator+dt*110.0f*amount*std::clamp(cfg.pwSplashDensity,0.0f,1.0f));
+    _pwSplashAccumulator=std::min(12.0f,_pwSplashAccumulator+dt*180.0f*amount*std::clamp(cfg.pwSplashDensity,0.0f,1.0f));
     const unsigned attempts=unsigned(_pwSplashAccumulator);
     _pwSplashAccumulator-=attempts;
     if(attempts){
@@ -783,20 +781,36 @@ void RendererSdl3Gpu::UpdateRain(const DrawSceneDesc& desc) noexcept
             // Retry only a bounded number of random candidates; never simulate all drops.
             for(unsigned retry=0;retry<10;++retry){
                 const uint32_t seed=pw::WeatherHash(++_pwSplashSeed);
-                const auto* block=near[seed%count];
-                const auto& tris=block->PWVegetationTriangles();if(tris.empty())continue;
-                const auto& tri=tris[pw::WeatherHash(seed+1)%tris.size()];
-                if(!tri.dry)continue;
-                auto normal=glm::cross(tri.positions[1]-tri.positions[0],tri.positions[2]-tri.positions[0]);
-                const float len=glm::length(normal);if(len<0.001f)continue;
-                normal/=len;if(normal.y<0)normal=-normal;if(normal.y<0.65f)continue;
-                const auto w=pw::GrassWeights(seed+2);
-                auto pos=tri.positions[0]*w[0]+tri.positions[1]*w[1]+tri.positions[2]*w[2];
-                const auto map=block->GetMapPosition();pos.x+=map.x;pos.z+=map.y;
-                const auto delta=glm::vec2(pos.x,pos.z)-focus;
-                if(glm::dot(delta,delta)>radius*radius||pos.y<0.15f)continue;
-                *free={pos+normal*0.12f,normal,0,0.26f+0.22f*pw::WeatherRandom(seed+3),0.28f+0.36f*pw::WeatherRandom(seed+4)};
-                break;
+                const float angle=pw::WeatherRandom(seed+1)*6.2831853f;
+                const float distance=radius*std::sqrt(pw::WeatherRandom(seed+2));
+                const glm::vec2 at=focus+glm::vec2(std::cos(angle),std::sin(angle))*distance;
+                const LandBlock* block=nullptr;
+                for(unsigned k=0;k<count;++k){
+                    const auto map=near[k]->GetMapPosition();
+                    if(at.x>=map.x&&at.y>=map.y&&at.x<map.x+blockSize&&at.y<map.y+blockSize){block=near[k];break;}
+                }
+                if(!block)continue;
+                const auto local=at-block->GetMapPosition();
+                bool placed=false;
+                for(const auto& tri:block->PWVegetationTriangles()){
+                    if(!tri.dry)continue;
+                    const glm::vec2 a(tri.positions[0].x,tri.positions[0].z),b(tri.positions[1].x,tri.positions[1].z),c(tri.positions[2].x,tri.positions[2].z);
+                    const auto ab=b-a,ac=c-a,q=local-a;
+                    const float det=ab.x*ac.y-ab.y*ac.x;
+                    if(std::abs(det)<0.001f)continue;
+                    const float u=(q.x*ac.y-q.y*ac.x)/det,v=(ab.x*q.y-ab.y*q.x)/det;
+                    if(u<0||v<0||u+v>1)continue;
+                    auto normal=glm::normalize(glm::cross(tri.positions[1]-tri.positions[0],tri.positions[2]-tri.positions[0]));
+                    if(normal.y<0)normal=-normal;if(normal.y<0.60f)break;
+                    const float y=tri.positions[0].y*(1-u-v)+tri.positions[1].y*u+tri.positions[2].y*v;
+                    const glm::vec3 pos(at.x,y,at.y);
+                    const auto clip=viewProjection*glm::vec4(pos,1);
+                    if(clip.w<=0||std::abs(clip.x)>clip.w||std::abs(clip.y)>clip.w)break;
+                    const float size=std::clamp(glm::length(pos-eye)*0.010f,0.55f,1.35f)*(0.8f+0.4f*pw::WeatherRandom(seed+4));
+                    *free={pos+normal*0.22f,normal,0,0.42f+0.28f*pw::WeatherRandom(seed+3),size};
+                    placed=true;break;
+                }
+                if(placed)break;
             }
         }
     }
@@ -818,31 +832,46 @@ void RendererSdl3Gpu::DrawRain(SDL_GPUCommandBuffer* commandBuffer,SDL_GPURender
     const float day=Locator::skySystem::has_value()?Locator::skySystem::value().GetCurrentSkyType()*0.5f:1;
     const float amount=_pwWeather.sample.rain;
     const float angle=cfg.pwWeatherWindAngle*0.0174532925f;
-    const float lean=glm::dot(glm::vec3(inverse[0]),glm::vec3(std::cos(angle),0,std::sin(angle)))*_pwWeather.sample.wind*0.45f;
+    const glm::vec3 wind(std::cos(angle),0,std::sin(angle));
+    const auto eye=cam.GetOrigin(Camera::Interpolation::Current);
+    const auto focus=cam.GetFocus(Camera::Interpolation::Current);
+    // Fixed world cells are seeded by their coordinates, not the screen or camera.
+    const auto anchor=glm::mix(eye,focus,0.32f);
+    const glm::ivec3 cell(glm::floor(anchor/pw::kRainChunk));
     unsigned count=0;
     if(cfg.pwRainStreaks){
-        data.mode={0,lean,day,0};
-        count=pw::RainStreakCount(amount,cfg.pwRainDensity);
-        for(unsigned i=0;i<count;++i){
-            const uint32_t id=pw::WeatherHash(i*173u+uint32_t(cfg.pwWeatherSeed));
-            const float z=8.0f+32.0f*pw::WeatherRandom(id+1);
-            const float speed=0.65f+0.55f*pw::WeatherRandom(id+2);
-            const double phase=_pwRainClock*speed+pw::WeatherRandom(id+3);
-            const float cycle=float(phase-std::floor(phase));
-            const float x=(pw::WeatherRandom(id+4)*2.4f-1.2f)-lean*cycle*0.3f;
-            const float y=1.2f-2.4f*cycle;
-            const auto pos=inverse*glm::vec4(x*z/std::max(std::abs(projection[0][0]),0.01f),y*z/std::max(std::abs(projection[1][1]),0.01f),z,1);
-            const float fade=std::min(1.0f,std::min(cycle,1-cycle)*12);
-            data.centers[i]={glm::vec3(pos),0.018f+z*0.0022f};
-            data.attributes[i]={0.30f+z*0.018f,(0.17f+0.20f*pw::WeatherRandom(id+5))*fade*amount,0,0};
+        data.mode={0,0,day,0};
+        data.up={glm::normalize(glm::vec3(0,1,0)-wind*_pwWeather.sample.wind*0.22f),0};
+        const float density=std::clamp(amount*cfg.pwRainDensity,0.0f,1.0f);
+        auto flush=[&](){if(count){SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));DrawGeometry(pass,pipeline,*_spriteQuad,count);count=0;}};
+        for(int x=-1;x<=1;++x)for(int y=-1;y<=1;++y)for(int z=-1;z<=1;++z){
+            const auto c=cell+glm::ivec3(x,y,z);
+            const uint32_t seed=pw::RainChunkSeed(c.x,c.y,c.z,uint32_t(cfg.pwWeatherSeed));
+            for(unsigned k=0;k<12;++k){
+                const uint32_t id=pw::WeatherHash(seed+k*31337u);
+                if(pw::WeatherRandom(id)>density)continue;
+                const float speed=0.8f+0.45f*pw::WeatherRandom(id+1);
+                const double phase=_pwRainClock*speed+pw::WeatherRandom(id+2);
+                const float cycle=float(phase-std::floor(phase));
+                const glm::vec3 local(pw::WeatherRandom(id+3),1-cycle,pw::WeatherRandom(id+4));
+                const auto pos=(glm::vec3(c)+local)*pw::kRainChunk+wind*(cycle*3.0f*_pwWeather.sample.wind);
+                const float d=glm::length(pos-eye);
+                const float fade=std::clamp((d-5.0f)/8.0f,0.0f,1.0f)*std::clamp((85-d)/15.0f,0.0f,1.0f)*std::min(1.0f,std::min(cycle,1-cycle)*16);
+                if(fade<0.01f)continue;
+                const auto clip=data.viewProjection*glm::vec4(pos,1);
+                if(clip.w<=0||std::abs(clip.x)>clip.w*1.2f||std::abs(clip.y)>clip.w*1.2f)continue;
+                data.centers[count]={pos,0.035f+0.018f*pw::WeatherRandom(id+5)};
+                data.attributes[count]={0.48f+0.40f*pw::WeatherRandom(id+6),(0.22f+0.18f*pw::WeatherRandom(id+7))*fade*amount,0,0};
+                if(++count==pw::kRainBatch)flush();
+            }
         }
-        if(count){SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));DrawGeometry(pass,pipeline,*_spriteQuad,count);}
+        flush();
     }
     count=0;data.mode={1,0,day,0};
     if(cfg.pwRainSplashes)for(const auto& s:_pwSplashes){
         if(s.age>=s.lifetime)continue;
         const float t=s.age/s.lifetime;
-        const float opacity=std::min(1.0f,t*8.0f)*(1-t)*amount*0.75f;
+        const float opacity=std::min(1.0f,t*12.0f)*(1-t)*std::max(0.5f,amount)*1.25f;
         data.centers[count]={s.position,s.size*(0.65f+0.65f*t)};
         data.attributes[count]={s.normal.x,s.normal.z,t,opacity};++count;
     }

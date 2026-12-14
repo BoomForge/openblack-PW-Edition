@@ -64,7 +64,9 @@ struct WeatherController {
         if(active){sample=start=kWeatherSamples[target];elapsed=transition;hold=0;}
     }
 };
-inline constexpr unsigned kRainStreakCap=96,kRainSplashCap=64;
+inline constexpr unsigned kRainStreakCap=324,kRainSplashCap=96,kRainBatch=96;
+inline constexpr float kRainChunk=28.0f;
+inline uint32_t RainChunkSeed(int x,int y,int z,uint32_t seed){return WeatherHash(uint32_t(x)*73856093u^uint32_t(y)*83492791u^uint32_t(z)*19349663u^seed);}
 inline unsigned RainStreakCount(float amount,float density){
     return unsigned(std::lround(kRainStreakCap*std::clamp(amount*density,0.0f,1.0f)));
 }

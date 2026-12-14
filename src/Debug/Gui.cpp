@@ -693,8 +693,8 @@ bool Gui::ShowMenu() noexcept
                 edited |= ImGui::Checkbox("Terrain impact sprites",&graphics.pwRainSplashes);
                 edited |= ImGui::SliderFloat("Splash density",&graphics.pwSplashDensity,0,1,"%.2f");
                 edited |= ImGui::SliderFloat("Splash radius",&graphics.pwSplashRadius,15,90,"%.0f");
-                ImGui::Text("Rain: %u / 96 | splashes: %u / 64",graphics.pwRainStreakCount,graphics.pwRainSplashCount);
-                ImGui::TextWrapped("Rain and storm render bounded camera-local streaks and scattered ground sprites. Low fog uses height-dependent density. No lightning yet. Save as Custom to retain.");
+                ImGui::Text("Rain budget estimate: %u / 324 | splashes: %u / 96",graphics.pwRainStreakCount,graphics.pwRainSplashCount);
+                ImGui::TextWrapped("Rain uses world-space chunks; ground splashes sample actual terrain near camera focus. Low fog uses height-dependent density. Save as Custom to retain.");
                 ImGui::EndMenu();
             }
             if(ImGui::BeginMenu("Water / shoreline foam")){

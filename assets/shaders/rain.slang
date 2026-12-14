@@ -22,7 +22,7 @@ VOut vertexMain(Vertex input,uint instanceID : SV_InstanceID) {
         offset=(tangent*input.position.x+bitangent*input.position.y)*c.w;
         output.style=float4(1.0,a.z,a.w,rain.mode.z);
     } else {
-        offset=rain.right.xyz*(input.position.x*c.w+input.position.y*a.x*rain.mode.y)+rain.up.xyz*input.position.y*a.x;
+        offset=rain.right.xyz*input.position.x*c.w+rain.up.xyz*input.position.y*a.x;
         output.style=float4(0.0,0.0,a.y,rain.mode.z);
     }
     output.position=mul(rain.viewProjection,float4(c.xyz+offset,1));
@@ -37,10 +37,11 @@ float4 fragmentMain(VOut input) : SV_Target {
         // Expanding broken ring and a few tiny droplets. No texture or physics.
         float r=length(uv);
         float angle=atan2(uv.y,uv.x);
-        float ring=1.0-smoothstep(0.025,0.14,abs(r-lerp(0.24,0.77,input.style.y)));
+        float ring=1.0-smoothstep(0.035,0.19,abs(r-lerp(0.24,0.77,input.style.y)));
         float broken=smoothstep(-0.65,0.1,sin(angle*7.0+input.style.y*5.0));
         float flecks=(1.0-smoothstep(0.025,0.09,abs(r-0.48)))*smoothstep(0.84,0.98,cos(angle*5.0));
-        alpha=(ring*(0.25+0.75*broken)+flecks*0.55*(1.0-input.style.y))*input.style.z;
+        float center=(1.0-smoothstep(0.03,0.22,r))*pow(1.0-input.style.y,2.0);
+        alpha=(ring*(0.40+0.60*broken)+flecks*0.75*(1.0-input.style.y)+center)*input.style.z;
     } else {
         alpha=(1.0-smoothstep(0.10,0.9,abs(uv.x)))*(1.0-smoothstep(0.15,1.0,abs(uv.y)))*input.style.z;
     }

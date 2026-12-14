@@ -3,7 +3,8 @@
 int main(){
     using namespace pw;
     WeatherController a,b;
-    assert(RainStreakCount(0,1)==0&&RainStreakCount(1,1)==96&&RainStreakCount(1,2)==96);
+    assert(RainChunkSeed(1,2,3,4)==RainChunkSeed(1,2,3,4)&&RainChunkSeed(1,2,3,4)!=RainChunkSeed(2,2,3,4));
+    assert(RainStreakCount(0,1)==0&&RainStreakCount(1,1)==324&&RainStreakCount(1,2)==324);
     assert(FogRayDensity(100,200,0,40)==0&&FogRayDensity(0,0,0,40)==1);
     assert(std::abs(FogRayDensity(0,40,0,40)-0.5f)<1e-6f);
     assert(std::abs(FogRayDensity(40,0,0,40)-0.5f)<1e-6f);
