@@ -54,6 +54,7 @@ public:
 	[[nodiscard]] const graphics::Texture2d& GetOriginalAlbedoArray() const override { return _pwOriginalMaterialArray?*_pwOriginalMaterialArray:GetAlbedoArray(); }
     [[nodiscard]] unsigned PWLayerCount() const override;
     pw::VegetationSettings* PWVegetation() override { return &_pwVegetation; }
+    [[nodiscard]] const std::vector<pw::Image>* PWVegetationAlbedo() const override {return &_pwVegetationAlbedo;}
     bool PWSaveVegetation(std::string& error) override;
     [[nodiscard]] const std::string& PWLandscapeName() const override { return _pwLandscape; }
     [[nodiscard]] pw::Image PWLayerImage(unsigned layer,bool original) const override;
@@ -80,10 +81,11 @@ private:
     std::string _pwLandscape;
     pw::TerrainTiling _pwTiling{};
     pw::VegetationSettings _pwVegetation{};
+    std::vector<pw::Image> _pwVegetationAlbedo;
     std::filesystem::path PWVegetationPath() const;
     std::filesystem::path PWTilingPath() const;
     std::filesystem::path PWLayerPath(unsigned layer) const;
-    graphics::Texture2dUniquePtr BuildPWArray(unsigned layer,const pw::Image* replacement,bool skip,std::vector<bool>& applied) const;
+    graphics::Texture2dUniquePtr BuildPWArray(unsigned layer,const pw::Image* replacement,bool skip,std::vector<bool>& applied,std::vector<pw::Image>& albedoProxy) const;
 	graphics::Texture2dUniquePtr _countryLookup;
 
 	graphics::Texture2dUniquePtr _heightMap;

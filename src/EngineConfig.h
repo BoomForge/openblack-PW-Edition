@@ -47,6 +47,7 @@ struct EngineConfig
 	bool drawVegetation {true};
     uint32_t pwVegetationReload {0}; // Session-only local asset reload request.
     uint32_t pwVegetationInstances {0};
+    uint32_t pwVegetationBudget {0};
     std::string pwVegetationStatus;
 	bool drawSprites {true};
 	bool drawBoundingBoxes {false};

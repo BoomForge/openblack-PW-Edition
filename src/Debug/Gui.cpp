@@ -466,14 +466,18 @@ bool Gui::ShowMenu() noexcept
                 auto& island=Locator::terrainSystem::value();
                 ImGui::Checkbox("Enable ground cover",&rule->enabled);
                 ImGui::Combo("Mesh",&rule->mesh,pw::kVegetationNames.data(),int(pw::kVegetationNames.size()));
-                ImGui::SliderFloat("Tufts per square world unit",&rule->density,0,4,"%.2f");
+                ImGui::SliderFloat("Tufts per square world unit",&rule->density,0,32,"%.2f");
+                if(ImGui::Button("Dense meadow preset")){rule->density=16;rule->width=1.35f;rule->range=100;rule->minSlope=0;rule->clumpStrength=0.65f;rule->clumpSize=7;rule->groundTint=0.85f;}
+                ImGui::SliderFloat("Clump strength",&rule->clumpStrength,0,1,"%.2f");
+                ImGui::SliderFloat("Clump size",&rule->clumpSize,1,40,"%.1f");
+                ImGui::SliderFloat("Terrain colour match",&rule->groundTint,0,1,"%.2f");
                 ImGui::SliderFloat("Width multiplier",&rule->width,0.25f,2.5f,"%.2fx");
                 auto& vegetationConfig=Locator::config::value();
                 if(ImGui::Button("Reload local assets"))++vegetationConfig.pwVegetationReload;
                 if(pw::IsLocalVegetation(rule->mesh)) {
                     ImGui::TextWrapped("Local OBJ + PNG: texture-overrides/vegetation/%s",pw::LocalVegetationFile(rule->mesh));
                 }
-                ImGui::Text("Rendered instances: %u / 32768",vegetationConfig.pwVegetationInstances);
+                ImGui::Text("Rendered instances: %u / %u",vegetationConfig.pwVegetationInstances,vegetationConfig.pwVegetationBudget);
                 if(!vegetationConfig.pwVegetationStatus.empty())ImGui::TextWrapped("%s",vegetationConfig.pwVegetationStatus.c_str());
                 ImGui::SliderFloat("Minimum texture coverage",&rule->minCoverage,0.1f,1,"%.2f");
                 ImGui::SliderFloat("Minimum slope",&rule->minSlope,0,60,"%.0f deg");
@@ -502,7 +506,7 @@ bool Gui::ShowMenu() noexcept
                 }
                 if(ImGui::Button("Reset vegetation")){*rule={};status="Reset (unsaved)";}
                 if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
-                ImGui::TextWrapped("Preview: one mesh rule per island. Local assets use independent alpha-cutout OBJ/PNG files; use Reload after editing. Original hides procedural cover. Water/coasts excluded; path overlays not yet masked.");
+                ImGui::TextWrapped("Dense near-camera coverage with world-space clumping and terrain colour matching for local grass/weed. Flowers retain their colour. Original hides procedural cover. Water/coasts excluded; path overlays not yet masked.");
             }
             ImGui::EndMenu();
         }

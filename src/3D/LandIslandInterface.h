@@ -58,6 +58,7 @@ public:
 	// need not support texture editing; only loaded editable landscapes opt in.
 	[[nodiscard]] virtual unsigned PWLayerCount() const { return 0; }
     virtual pw::VegetationSettings* PWVegetation() { return nullptr; }
+    [[nodiscard]] virtual const std::vector<pw::Image>* PWVegetationAlbedo() const {return nullptr;}
     virtual bool PWSaveVegetation(std::string& error) {error="No editable landscape";return false;}
 	[[nodiscard]] virtual const std::string& PWLandscapeName() const
 	{

@@ -114,7 +114,7 @@ private:
 	uint32_t _sceneMatrixCapacity {};
 	uint32_t _treeMatrixOffset {};
 	uint32_t _treeSwayOffset {};
-    uint32_t _pwGrassOffset {},_pwGrassSwayOffset {},_pwGrassCount {};
+    uint32_t _pwGrassOffset {},_pwGrassSwayOffset {},_pwGrassTintOffset {},_pwGrassCount {};
     entt::id_type _pwGrassMesh {};
     std::unique_ptr<Mesh> _pwLocalGrassGeometry;
     Texture2dUniquePtr _pwLocalGrassTexture;
@@ -122,6 +122,7 @@ private:
     int _pwLocalGrassSlot {-1};
     uint32_t _pwLocalGrassReload {};
     bool _pwGrassIsLocal {false};
+    float _pwGrassTextureLuma {0.5f};
     bool LoadLocalVegetation(int slot,uint32_t reload,std::string& error);
 	uint32_t _identityMatrixOffset {};
 	std::map<entt::id_type, uint32_t> _entityBoneOffsets;

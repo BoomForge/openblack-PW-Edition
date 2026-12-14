@@ -13,6 +13,7 @@ struct VOut
     float2 uv;
     float3 normal;
     float3 worldNormal;
+    nointerpolation float4 groundTint;
 }
 
 struct TreeCamera
@@ -56,6 +57,8 @@ VOut vertexMain(Vertex input, uint instanceID : SV_InstanceID)
     output.uv = input.uv;
     output.normal = input.normal;
     output.worldNormal = mul(model,float4(input.normal,0)).xyz;
+    output.groundTint=float4(1,1,1,0);
+    if(camera.offsets.z==1&&camera.offsets.w!=0) output.groundTint=swayParameters[camera.offsets.w+instanceID];
     return output;
 }
 
@@ -125,6 +128,13 @@ float4 fragmentMain(VOut input) : SV_Target
     float soft = 0.68 + brightness * (0.12 + 0.24 * wrapped);
     lighting = lerp(lighting, soft, saturate(skyAlphaThreshold.z));
     float4 color = diffuseTexture.Sample(input.uv);
+    // Recolour toward the underlying blended terrain albedo, preserving texture detail and alpha.
+    if(input.groundTint.a>0.001){
+        float luma=dot(color.rgb,float3(0.299,0.587,0.114));
+        float detail=clamp(luma/max(material.surface.w,0.05),0.42,1.65);
+        float3 matched=saturate(input.groundTint.rgb*detail*1.12);
+        color.rgb=lerp(color.rgb,matched,input.groundTint.a);
+    }
     // Derivatives are evaluated before the alpha discard, including cutout boundaries.
     if(skyAlphaThreshold.w>0.001)
     {

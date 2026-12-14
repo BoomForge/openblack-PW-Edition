@@ -1228,7 +1228,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
                 SDL_BindGPUVertexSamplers(renderPass,0,&heightBinding,1);
                 const std::array<SDL_GPUBuffer*,2> buffers{_sceneMatrices,_sceneMatrices};
                 SDL_BindGPUVertexStorageBuffers(renderPass,0,buffers.data(),2);
-                const MeshCamera data{viewProj,glm::vec4(extent.minimum,extent.maximum),{_pwGrassOffset,_pwGrassSwayOffset,1,0}};
+                const MeshCamera data{viewProj,glm::vec4(extent.minimum,extent.maximum),{_pwGrassOffset,_pwGrassSwayOffset,1,_pwGrassTintOffset}};
                 SDL_PushGPUVertexUniformData(commandBuffer,0,&data,sizeof(data));
                 if(_pwGrassIsLocal) {
                     const auto& tex=*_pwLocalGrassTexture;
@@ -1237,7 +1237,7 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
                     SDL_BindGPUFragmentSamplers(renderPass,0,bindings,2);
                     const auto config=PWRenderConfig(Locator::config::value());
                     const std::array<glm::vec4,3> settings{{{Locator::skySystem::value().GetCurrentSkyType(),0.30f,config.pwSoftLighting,0.0f},
-                        {camera.GetOrigin(Camera::Interpolation::Current),0.0f},{0,0,1,0}}};
+                        {camera.GetOrigin(Camera::Interpolation::Current),0.0f},{0,0,1,_pwGrassTextureLuma}}};
                     SDL_PushGPUFragmentUniformData(commandBuffer,0,settings.data(),sizeof(settings));
                     DrawGeometry(renderPass,pipelines.vegetation.at(1),*_pwLocalGrassGeometry,_pwGrassCount);
                 }else {
@@ -1362,7 +1362,12 @@ bool RendererSdl3Gpu::LoadLocalVegetation(int slot,uint32_t reload,std::string& 
         pw::Image image;
         if(!pw::ReadPNG(png,image,error,2048))throw std::runtime_error(error);
         bool hasTransparent=false,hasOpaque=false;
-        for(size_t i=3;i<image.rgba.size();i+=4){hasTransparent|=image.rgba[i]<77;hasOpaque|=image.rgba[i]>=77;}
+        double lumaSum=0,alphaSum=0;
+        for(size_t i=3;i<image.rgba.size();i+=4){
+            hasTransparent|=image.rgba[i]<77;hasOpaque|=image.rgba[i]>=77;
+            if(image.rgba[i]>=77){const double a=image.rgba[i]/255.0;lumaSum+=a*(0.299*image.rgba[i-3]+0.587*image.rgba[i-2]+0.114*image.rgba[i-1])/255.0;alphaSum+=a;}
+        }
+        _pwGrassTextureLuma=alphaSum>0?std::max(0.05f,float(lumaSum/alphaSum)):0.5f;
         if(!hasTransparent||!hasOpaque)throw std::runtime_error("Vegetation PNG must have visible foliage and a transparent background");
         VertexDecl decl;
         decl.emplace_back(VertexAttrib::Attribute::Position,3,VertexAttrib::Type::Float);
@@ -1389,6 +1394,7 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
     _pwGrassIsLocal=false;
     auto& liveConfig=Locator::config::value();
     liveConfig.pwVegetationInstances=0;
+    liveConfig.pwVegetationBudget=0;
     auto& island=Locator::terrainSystem::value();
     auto* rules=desc.drawIsland&&desc.drawVegetation&&!Locator::config::value().pwOriginalComparison?island.PWVegetation():nullptr;
     const bool grass=rules&&rules->enabled&&pw::ValidVegetation(*rules)&&
@@ -1428,7 +1434,7 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
 		}
 	}
 	// Render-only instances: no ECS, collisions, object footprints or save-game changes.
-    std::vector<glm::vec4> grassSway;
+    std::vector<glm::vec4> grassSway,grassTint;
     _pwGrassOffset=static_cast<uint32_t>(matrices.size());
     if(grass) {
         const auto& s=*rules;
@@ -1479,16 +1485,31 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
                     const auto q=glm::clamp(eyeXZ,p,p+glm::vec2(blockSize));
                     if(distance2(q)<range2)nearby.push_back(&block);
                 }
-                std::sort(nearby.begin(),nearby.end(),[&](auto a,auto b){return distance2(a->GetMapPosition()+glm::vec2(blockSize/2))<distance2(b->GetMapPosition()+glm::vec2(blockSize/2));});
-                constexpr unsigned budget=32768;
-                const float time=static_cast<float>(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),1000.0));
-                for(const auto* block:nearby) {
-                    if(grassSway.size()>=budget)break;
-                    const auto bp=block->GetBlockPosition();const auto map=block->GetMapPosition();
+                const unsigned triangleCount=_pwGrassIsLocal?std::max(1u,_pwLocalGrassGeometry->GetVertexBuffer().vertexCount/3):0u;
+                const unsigned budget=_pwGrassIsLocal?std::min(131072u,1200000u/triangleCount):32768u;
+                liveConfig.pwVegetationBudget=budget;
+                const auto* albedo=island.PWVegetationAlbedo();
+                const auto extent=island.GetExtent();
+                std::array<float,256> layerModes{};
+                for(unsigned i=0;i<std::min(256u,island.PWLayerCount());++i)layerModes[i]=island.PWLayerTiling(i);
+                const bool tintEnabled=_pwGrassIsLocal&&s.mesh>=8&&s.mesh<=10&&s.groundTint>0&&albedo&&!albedo->empty();
+                auto sampleLayer=[&](unsigned layer,glm::vec3 p,glm::vec2 map) {
+                    if(!albedo||layer>=albedo->size())return glm::vec3(0.5f);
+                    const auto& im=(*albedo)[layer];
+                    const float mode=layerModes[layer];
+                    glm::vec2 uv;
+                    if(mode<-1.5f){const auto span=extent.maximum-extent.minimum;uv={(p.z-extent.minimum.y)/std::max(span.y,1.0f),(p.x-extent.minimum.x)/std::max(span.x,1.0f)};}
+                    else if(mode<0)uv={(p.z-map.y)/blockSize,(p.x-map.x)/blockSize};
+                    else {const float repeats=mode>0?mode:liveConfig.pwTerrainTextureScale;uv=glm::vec2(p.z,p.x)*(repeats/blockSize);}
+                    const auto rgb=pw::SampleGrassAlbedo(im.rgba.data(),im.width,uv.x,uv.y,mode>=0);
+                    return glm::vec3(rgb[0],rgb[1],rgb[2]);
+                };
+                struct CandidateTriangle {float distance;const LandBlock* block;size_t index;};
+                std::vector<CandidateTriangle> order;
+                const auto viewProjection=desc.camera->GetProjectionMatrix()*desc.camera->GetViewMatrix(Camera::Interpolation::Current);
+                for(const auto* block:nearby){
+                    const auto map=block->GetMapPosition();
                     const auto& tris=block->PWVegetationTriangles();
-                    // Prioritize triangles near the camera instead of scanning in map order.
-                    std::vector<std::pair<float,size_t>> order;
-                    order.reserve(tris.size());
                     for(size_t i=0;i<tris.size();++i){
                         const auto& t=tris[i];if(!t.dry)continue;
                         bool allowed=false;
@@ -1496,12 +1517,27 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
                         if(!allowed)continue;
                         const auto c=(t.positions[0]+t.positions[1]+t.positions[2])/3.0f+glm::vec3(map.x,0,map.y);
                         const auto delta=c-eye;const float dist=glm::dot(delta,delta);
-                        if(dist<(s.range+15)*(s.range+15))order.emplace_back(dist,i);
+                        if(dist>(s.range+15)*(s.range+15))continue;
+                        // Conservative clip test of the triangle plus vegetation extent: never reject
+                        // a near/behind-camera vertex or anything overlapping the expanded frustum.
+                        bool left=true,right=true,bottom=true,top=true;
+                        for(const auto& vertex:t.positions)for(float y:{-s.maxHeight,s.maxHeight*2.0f}){
+                            const auto clip=viewProjection*glm::vec4(vertex+glm::vec3(map.x,y,map.y),1);
+                            if(clip.w<=0){left=right=bottom=top=false;continue;}
+                            const float margin=clip.w*1.35f+10.0f;
+                            left&=clip.x<-margin;right&=clip.x>margin;bottom&=clip.y<-margin;top&=clip.y>margin;
+                        }
+                        if(left||right||bottom||top)continue;
+                        order.push_back({dist,block,i});
                     }
-                    std::sort(order.begin(),order.end());
-                    for(const auto& [dist,i]:order) {
+                }
+                std::sort(order.begin(),order.end(),[](const auto& a,const auto& b){return a.distance<b.distance;});
+                const float time=static_cast<float>(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),1000.0));
+                for(const auto& entry:order) {
                         if(grassSway.size()>=budget)break;
-                        const auto& t=tris[i];
+                        const auto* block=entry.block;const auto i=entry.index;
+                        const auto bp=block->GetBlockPosition();const auto map=block->GetMapPosition();
+                        const auto& t=block->PWVegetationTriangles()[i];
                         auto n=glm::cross(t.positions[1]-t.positions[0],t.positions[2]-t.positions[0]);
                         const float length=glm::length(n);if(length<0.001f)continue;
                         const float projectedArea=std::abs(n.y)*0.5f;
@@ -1512,6 +1548,7 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
                         if(distance2(glm::vec2(center.x+map.x,center.z+map.y))>(s.range+15)*(s.range+15))continue;
                         const uint32_t seed=pw::GrassHash(uint32_t(bp.x)*73856093u^uint32_t(bp.y)*19349663u^uint32_t(i)*83492791u);
                         const unsigned candidates=pw::GrassCandidateCount(projectedArea,s.density,seed);
+                        const float lodDensity=pw::GrassDistanceDensity(std::sqrt(entry.distance),s.range);
                         for(unsigned j=0;j<candidates&&grassSway.size()<budget;++j) {
                             const uint32_t id=pw::GrassHash(seed+j*31337u);
                             const auto w=pw::GrassWeights(id);
@@ -1520,8 +1557,9 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
                             const float d2=distance2(glm::vec2(p.x,p.z))+(p.y-eye.y)*(p.y-eye.y);
                             if(d2>=range2)continue;
                             const float coverage=pw::Coverage(s,t.first,t.second,t.blend,w);
-                            const float chance=pw::Suitability(s,coverage,slope,p.y,t.dry);
+                            const float chance=pw::Suitability(s,coverage,slope,p.y,t.dry)*lodDensity;
                             if(chance<=0||pw::GrassRandom(id+2)>=chance)continue;
+                            if(pw::GrassRandom(id+7)>=pw::GrassClump(p.x,p.z,s.clumpSize,s.clumpStrength))continue;
                             if(std::any_of(exclusions.begin(),exclusions.end(),[&](const auto& b){return p.x>=b.low.x&&p.x<=b.high.x&&p.z>=b.low.y&&p.z<=b.high.y;}))continue;
                             const float fade=pw::GrassFade(std::sqrt(d2),s.range);
                             const float height=(s.minHeight+(s.maxHeight-s.minHeight)*pw::GrassRandom(id+3))*fade;
@@ -1536,8 +1574,19 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
                             m=glm::translate(m,glm::vec3(-bounds.Center().x,-bounds.minima.y,-bounds.Center().z));
                             matrices.push_back(m);
                             grassSway.emplace_back(s.wind,s.wind*0.35f,time*1.5f,pw::GrassRandom(id+5)*6.2831853f);
+                            glm::vec3 tint(1.0f);
+                            if(tintEnabled) {
+                                tint=glm::vec3(0);
+                                for(unsigned k=0;k<3;++k) {
+                                    const float b=t.blend[k]/255.0f;
+                                    if(w[k]<0.0001f)continue;
+                                    const auto first=sampleLayer(t.first[k],p,map);
+                                    const auto second=t.first[k]==t.second[k]?first:sampleLayer(t.second[k],p,map);
+                                    tint+=glm::mix(first,second,b)*w[k];
+                                }
+                            }
+                            grassTint.emplace_back(tint,tintEnabled?s.groundTint:0.0f);
                         }
-                    }
                 }
             }
         }
@@ -1545,7 +1594,7 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
     _pwGrassCount=static_cast<uint32_t>(grassSway.size());
     liveConfig.pwVegetationInstances=_pwGrassCount;
     const auto matrixBytes = matrices.size() * sizeof(glm::mat4);
-    const auto swayBytes = (context.treeInstanceData.size()+grassSway.size()) * sizeof(glm::vec4);
+    const auto swayBytes = (context.treeInstanceData.size()+grassSway.size()+grassTint.size()) * sizeof(glm::vec4);
 	if (matrixBytes > std::numeric_limits<uint32_t>::max() || swayBytes > std::numeric_limits<uint32_t>::max() - matrixBytes)
 	{
 		SPDLOG_LOGGER_ERROR(spdlog::get("graphics"), "Scene matrix buffer is too large");
@@ -1554,6 +1603,7 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
 	// Bind this storage buffer as matrices and as vec4s; sway data follows the matrices.
 	_treeSwayOffset = static_cast<uint32_t>(matrixBytes / sizeof(glm::vec4));
     _pwGrassSwayOffset=_treeSwayOffset+static_cast<uint32_t>(context.treeInstanceData.size());
+    _pwGrassTintOffset=_pwGrassSwayOffset+static_cast<uint32_t>(grassSway.size());
 	std::vector<uint8_t> memory(matrixBytes + swayBytes);
 	std::memcpy(memory.data(), matrices.data(), matrixBytes);
 	for (size_t i = 0; i < context.treeInstanceData.size(); ++i)
@@ -1563,6 +1613,7 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
 	}
     if(!grassSway.empty())std::memcpy(memory.data()+matrixBytes+context.treeInstanceData.size()*sizeof(glm::vec4),
                                       grassSway.data(),grassSway.size()*sizeof(glm::vec4));
+    if(!grassTint.empty())std::memcpy(memory.data()+matrixBytes+(context.treeInstanceData.size()+grassSway.size())*sizeof(glm::vec4),grassTint.data(),grassTint.size()*sizeof(glm::vec4));
 	if (memory.size() > _sceneMatrixCapacity)
 	{
 		const SDL_GPUBufferCreateInfo info {.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ,

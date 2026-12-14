@@ -147,11 +147,17 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
     if(!pw::LoadTerrainTiling(PWTilingPath(),_pwTiling,tilingError))
         SPDLOG_LOGGER_WARN(spdlog::get("game"),"PW terrain tiling ignored: {}",tilingError);
     _pwAppliedLayers.assign(materialCount,false);
+    _pwVegetationAlbedo.clear();
+    for(unsigned i=0;i<materialCount;++i){
+        constexpr auto w=lnd::LNDMaterial::k_Width,h=lnd::LNDMaterial::k_Height;
+        _pwVegetationAlbedo.push_back(pw::ResizeRGBA(pw::ExpandTerrain(_pwOriginalLayers.data()+size_t(i)*w*h,w,h,w),32));
+    }
     try
     {
         std::vector<bool> applied;
-        auto hd=BuildPWArray(std::numeric_limits<unsigned>::max(),nullptr,false,applied);
-        if(hd){_materialArray=std::move(hd);_pwAppliedLayers=std::move(applied);}
+        std::vector<pw::Image> proxy;
+        auto hd=BuildPWArray(std::numeric_limits<unsigned>::max(),nullptr,false,applied,proxy);
+        if(hd){_materialArray=std::move(hd);_pwAppliedLayers=std::move(applied);_pwVegetationAlbedo=std::move(proxy);}
     }
     catch(const std::exception& ex)
     {
@@ -347,7 +353,7 @@ pw::Image LandIsland::PWLayerImage(unsigned layer,bool original) const
     }
     return pw::ExpandTerrain(_pwOriginalLayers.data()+size_t(layer)*w*h,w,h,original?w:GetAlbedoArray().resolution.x);
 }
-graphics::Texture2dUniquePtr LandIsland::BuildPWArray(unsigned layer,const pw::Image* replacement,bool skip,std::vector<bool>& applied) const
+graphics::Texture2dUniquePtr LandIsland::BuildPWArray(unsigned layer,const pw::Image* replacement,bool skip,std::vector<bool>& applied,std::vector<pw::Image>& albedoProxy) const
 {
     const unsigned count=PWLayerCount();
     if(!pw::TerrainArraySize(count,256)) throw std::runtime_error("Terrain material array exceeds memory budget");
@@ -374,12 +380,14 @@ graphics::Texture2dUniquePtr LandIsland::BuildPWArray(unsigned layer,const pw::I
     const unsigned size=pw::TerrainArraySize(count,largest);
     std::vector<uint8_t> pixels;
     pixels.reserve(size_t(count)*size*size*4);
+    albedoProxy.clear();albedoProxy.reserve(count);
     constexpr auto w=lnd::LNDMaterial::k_Width,h=lnd::LNDMaterial::k_Height;
     for(unsigned i=0;i<count;++i)
     {
         auto& image=images[i];
         if(!applied[i]) image=pw::ExpandTerrain(_pwOriginalLayers.data()+size_t(i)*w*h,w,h,size);
         else if(image.width!=size) image=pw::ResizeRGBA(image,size);
+        albedoProxy.push_back(pw::ResizeRGBA(image,32));
         pixels.insert(pixels.end(),image.rgba.begin(),image.rgba.end());
         image={};
     }
@@ -414,7 +422,8 @@ bool LandIsland::PWChangeLayer(unsigned layer,const std::filesystem::path& sourc
             if(!pw::ValidTerrainDimensions(image.width,image.height)) throw std::runtime_error("Terrain PNG must be square, 64 to 2048 pixels");
         }
         std::vector<bool> applied;
-        auto candidate=BuildPWArray(layer,restore?nullptr:&image,restore,applied);
+        std::vector<pw::Image> proxy;
+        auto candidate=BuildPWArray(layer,restore?nullptr:&image,restore,applied,proxy);
         if(!candidate) throw std::runtime_error("Terrain GPU upload failed; previous array retained");
         if(!temp.empty()) std::filesystem::rename(temp,dest);
         if(restore&&std::filesystem::exists(dest))
@@ -425,6 +434,7 @@ bool LandIsland::PWChangeLayer(unsigned layer,const std::filesystem::path& sourc
         }
         _materialArray=std::move(candidate);
         _pwAppliedLayers=std::move(applied);
+        _pwVegetationAlbedo=std::move(proxy);
         error.clear();
         return true;
     }
