@@ -116,13 +116,19 @@ private:
 	uint32_t _treeSwayOffset {};
     uint32_t _pwGrassOffset {},_pwGrassSwayOffset {},_pwGrassTintOffset {},_pwGrassCount {};
     entt::id_type _pwGrassMesh {};
-    std::unique_ptr<Mesh> _pwLocalGrassGeometry;
-    Texture2dUniquePtr _pwLocalGrassTexture;
-    glm::vec3 _pwLocalGrassMin {},_pwLocalGrassMax {};
-    int _pwLocalGrassSlot {-1};
-    uint32_t _pwLocalGrassReload {};
+    struct LocalGrassAsset {
+        std::unique_ptr<Mesh> geometry;
+        Texture2dUniquePtr texture;
+        glm::vec3 low{},high{};
+        uint32_t reload{};
+        bool attempted=false;
+        float luma=0.5f;
+        std::string status;
+    };
+    std::array<LocalGrassAsset,8> _pwLocalGrass;
+    struct GrassBatch {int slot=-1;uint32_t first=0,count=0;};
+    std::array<GrassBatch,3> _pwGrassBatches{};
     bool _pwGrassIsLocal {false};
-    float _pwGrassTextureLuma {0.5f};
     bool LoadLocalVegetation(int slot,uint32_t reload,std::string& error);
 	uint32_t _identityMatrixOffset {};
 	std::map<entt::id_type, uint32_t> _entityBoneOffsets;

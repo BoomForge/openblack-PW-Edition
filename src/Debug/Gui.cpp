@@ -465,7 +465,33 @@ bool Gui::ShowMenu() noexcept
             else {
                 auto& island=Locator::terrainSystem::value();
                 ImGui::Checkbox("Enable ground cover",&rule->enabled);
-                ImGui::Combo("Mesh",&rule->mesh,pw::kVegetationNames.data(),int(pw::kVegetationNames.size()));
+                ImGui::Combo("Primary mesh",&rule->mesh,pw::kVegetationNames.data(),int(pw::kVegetationNames.size()));
+                if(pw::IsLocalVegetation(rule->mesh)&&ImGui::BeginMenu("Mix three varieties")){
+                    int a=rule->mixMesh2-8,b=rule->mixMesh3-8;
+                    if(ImGui::Combo("Variety 2",&a,pw::kVegetationNames.data()+8,8))rule->mixMesh2=a+8;
+                    if(ImGui::Combo("Variety 3",&b,pw::kVegetationNames.data()+8,8))rule->mixMesh3=b+8;
+                    ImGui::SliderFloat("Variety 2 relative weight",&rule->mixWeight2,0,1,"%.2f");
+                    ImGui::SliderFloat("Variety 3 relative weight",&rule->mixWeight3,0,1,"%.2f");
+                    const float total=1+rule->mixWeight2+rule->mixWeight3;
+                    ImGui::Text("Mix: %.0f%% / %.0f%% / %.0f%%",100/total,100*rule->mixWeight2/total,100*rule->mixWeight3/total);
+                    if(ImGui::Button("Natural grass mix")){rule->mixMesh2=9;rule->mixMesh3=10;rule->mixWeight2=0.45f;rule->mixWeight3=0.15f;}
+                    ImGui::TextWrapped("The three varieties share one density and instance budget. Zero weight disables a variety.");
+                    ImGui::EndMenu();
+                }
+                if(ImGui::BeginMenu("Patchy edge bleed")){
+                    ImGui::SliderFloat("Bleed margin (world units)",&rule->bleedMargin,0,12,"%.1f");
+                    ImGui::SliderFloat("Bleed density",&rule->bleedStrength,0,0.5f,"%.2f");
+                    ImGui::SliderFloat("Bleed patch size",&rule->bleedPatchSize,0.5f,15,"%.1f");
+                    ImGui::TextWrapped("Only selected neighbouring layers can receive sporadic tufts near a grass boundary. Zero margin disables bleed.");
+                    if(ImGui::Button("Clear bleed layers"))rule->bleedLayers.fill(false);
+                    for(unsigned i=0;i<std::min(256u,island.PWLayerCount());++i){
+                        ImGui::PushID(int(i));char label[40];std::snprintf(label,sizeof(label),"Bleed onto layer %u",i);
+                        ImGui::Checkbox(label,&rule->bleedLayers[i]);ImGui::PopID();
+                    }
+                    ImGui::EndMenu();
+                }
+                int cap=static_cast<int>(rule->instanceLimit);
+                if(ImGui::SliderInt("Shared instance limit",&cap,4096,131072,"%d",ImGuiSliderFlags_Logarithmic))rule->instanceLimit=static_cast<unsigned>(cap);
                 ImGui::SliderFloat("Tufts per square world unit",&rule->density,0,32,"%.2f");
                 if(ImGui::Button("Dense meadow preset")){rule->density=16;rule->width=1.35f;rule->range=100;rule->minSlope=0;rule->clumpStrength=0.65f;rule->clumpSize=7;rule->groundTint=0.85f;}
                 ImGui::SliderFloat("Clump strength",&rule->clumpStrength,0,1,"%.2f");
@@ -506,7 +532,7 @@ bool Gui::ShowMenu() noexcept
                 }
                 if(ImGui::Button("Reset vegetation")){*rule={};status="Reset (unsaved)";}
                 if(!status.empty())ImGui::TextWrapped("%s",status.c_str());
-                ImGui::TextWrapped("Dense near-camera coverage with world-space clumping and terrain colour matching for local grass/weed. Flowers retain their colour. Original hides procedural cover. Water/coasts excluded; path overlays not yet masked.");
+                ImGui::TextWrapped("Mixed local assets share one near-camera density budget. Patchy bleed respects selected destination layers. Terrain colour matching for grass/weed. Flowers retain their colour. Original hides procedural cover. Water/coasts excluded; path overlays not yet masked.");
             }
             ImGui::EndMenu();
         }

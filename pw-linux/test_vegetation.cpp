@@ -3,6 +3,19 @@
 #include <chrono>
 int main(){
     pw::VegetationSettings s;s.enabled=true;s.layers[8]=true;
+    assert(pw::ChooseGrassVariant({1,0,0},0.99f)==0);
+    assert(pw::ChooseGrassVariant({1,1,1},0.5f)==1);
+    assert(pw::ChooseGrassVariant({1,1,1},0.95f)==2);
+    assert(pw::ChooseGrassVariant({0,1,0},0.1f)==1);
+    assert(pw::GrassBleedChance(0,4,0.2f,0.4f,1)==0);
+    assert(pw::GrassBleedChance(4,4,0.2f,1,1)==0);
+    assert(pw::GrassBleedChance(1,4,0.2f,1,0.4f)==0);
+    assert(pw::GrassBleedChance(1,4,0.2f,1,1)>pw::GrassBleedChance(3,4,0.2f,1,1));
+    pw::GrassSegment edge;
+    assert(pw::GrassContour({{{0,0},{10,0},{0,10}}},{1,0,0},0.5f,edge));
+    assert(std::abs(pw::GrassSegmentDistance2({0,0},edge)-12.5f)<0.001f);
+    assert(!pw::GrassContour({{{0,0},{10,0},{0,10}}},{0,0,0},0.5f,edge));
+    s.mixWeight2=0.45f;s.mixWeight3=0.15f;s.bleedMargin=3;s.bleedLayers[4]=true;s.instanceLimit=65536;
     assert(pw::GrassCandidateCount(50,1,12)==50&&pw::GrassCandidateCount(50,4,12)==200&&pw::GrassCandidateCount(50,0,12)==0);
     assert(pw::GrassCandidateCount(1000,4,12)==2048);
     assert(pw::GrassCandidateCount(50,16,12)==800);
@@ -34,8 +47,10 @@ int main(){
     assert(pw::GrassFade(140,140)==0&&pw::GrassFade(50,140)==1);
     auto p=std::filesystem::temp_directory_path()/("pw-grass-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))/"vegetation.cfg";
     std::string error;assert(pw::SaveVegetation(p,s,error));pw::VegetationSettings t;
-    assert(pw::LoadVegetation(p,t)&&t.enabled&&t.layers[8]&&!t.layers[4]&&t.maxSlope==s.maxSlope&&t.mesh==8&&t.width==1.75f&&t.density==3.0f&&t.clumpStrength==0.9f&&t.clumpSize==12&&t.groundTint==0.75f);
+    assert(pw::LoadVegetation(p,t)&&t.enabled&&t.layers[8]&&!t.layers[4]&&t.maxSlope==s.maxSlope&&t.mesh==8&&t.width==1.75f&&t.density==3.0f&&t.clumpStrength==0.9f&&t.clumpSize==12&&t.groundTint==0.75f&&t.mixWeight2==0.45f&&t.mixWeight3==0.15f&&t.bleedMargin==3&&t.bleedLayers[4]&&t.instanceLimit==65536);
     s.minSlope=60;assert(!pw::SaveVegetation(p,s,error));assert(pw::LoadVegetation(p,t)&&t.maxSlope==40);
+    {std::ofstream out(p);out<<"PW_VEGETATION_3\n1 8 2 0.7 0 40 140 0.35 0.8 0 0.15 0.5 171 1.5 0.65 7 0.85\n"<<std::string(256,'0')<<"\n";}
+    assert(pw::LoadVegetation(p,t)&&t.mixWeight2==0&&t.bleedMargin==0&&t.instanceLimit==131072);
     {std::ofstream out(p);out<<"PW_VEGETATION_2\n1 8 2 0.7 0 40 140 0.35 0.8 0 0.15 0.5 171 1.5\n"<<std::string(256,'0')<<"\n";}
     assert(pw::LoadVegetation(p,t)&&t.width==1.5f&&t.mesh==8&&t.clumpSize==7);
     {std::ofstream out(p);out<<"PW_VEGETATION_1\n1 0 0.65 0.7 0 40 140 0.35 0.8 0 0.15 0.5 171\n"<<std::string(256,'0')<<"\n";}

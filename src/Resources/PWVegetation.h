@@ -24,15 +24,32 @@ struct VegetationSettings {
     float minAltitude=0.5f,maxAltitude=171;
     float clumpStrength=0.65f,clumpSize=7.0f,groundTint=0.85f;
     std::array<bool,256> layers{};
+    int mixMesh2=9,mixMesh3=10;
+    float mixWeight2=0,mixWeight3=0;
+    float bleedMargin=0,bleedStrength=0.16f,bleedPatchSize=3;
+    unsigned instanceLimit=131072;
+    std::array<bool,256> bleedLayers{};
 };
-inline float Coverage(const VegetationSettings& s,const std::array<uint8_t,3>& a,const std::array<uint8_t,3>& b,
+inline float LayerCoverage(const std::array<bool,256>& allowed,const std::array<uint8_t,3>& a,const std::array<uint8_t,3>& b,
                       const std::array<uint8_t,3>& blend,const std::array<float,3>& w) {
     float c=0;
     for(unsigned i=0;i<3;++i) {
         const float t=blend[i]/255.0f;
-        c+=w[i]*((s.layers[a[i]]?1.0f:0.0f)*(1-t)+(s.layers[b[i]]?1.0f:0.0f)*t);
+        c+=w[i]*((allowed[a[i]]?1.0f:0.0f)*(1-t)+(allowed[b[i]]?1.0f:0.0f)*t);
     }
     return std::clamp(c,0.0f,1.0f);
+}
+inline float Coverage(const VegetationSettings& s,const std::array<uint8_t,3>& a,const std::array<uint8_t,3>& b,
+                      const std::array<uint8_t,3>& blend,const std::array<float,3>& w) {
+    return LayerCoverage(s.layers,a,b,blend,w);
+}
+inline unsigned ChooseGrassVariant(const std::array<float,3>& weights,float random) {
+    const float sum=weights[0]+weights[1]+weights[2];
+    if(sum<=0)return 0;
+    float target=random*sum;
+    for(unsigned i=0;i<3;++i){if(weights[i]>0&&target<weights[i])return i;target-=weights[i];}
+    for(unsigned i=3;i>0;--i)if(weights[i-1]>0)return i-1;
+    return 0;
 }
 inline float Suitability(const VegetationSettings& s,float coverage,float slope,float altitude,bool dry) {
     if(s.density<=0||!dry||coverage<s.minCoverage||coverage<=0||slope<s.minSlope||slope>=s.maxSlope||
@@ -63,6 +80,33 @@ inline float GrassClump(float x,float z,float size,float strength) {
     const float t=std::clamp((n-0.23f)/0.54f,0.0f,1.0f);
     return std::lerp(1.0f,0.20f+0.80f*t*t*(3-2*t),strength);
 }
+// Bleed is a sparse, broken band, never a second full-density terrain rule.
+inline float GrassBleedChance(float distance,float margin,float strength,float noise,float targetCoverage) {
+    if(margin<=0||strength<=0||distance>=margin||targetCoverage<0.5f||noise<0.52f)return 0;
+    const float t=std::clamp(1-distance/margin,0.0f,1.0f);
+    const float patch=std::clamp((noise-0.52f)/0.33f,0.0f,1.0f);
+    return strength*t*t*patch*targetCoverage;
+}
+using GrassPoint=std::array<float,2>;
+struct GrassSegment{GrassPoint a,b;};
+inline float GrassSegmentDistance2(GrassPoint p,const GrassSegment& s) {
+    const float dx=s.b[0]-s.a[0],dz=s.b[1]-s.a[1];
+    const float len=dx*dx+dz*dz;
+    const float t=len>1e-8f?std::clamp(((p[0]-s.a[0])*dx+(p[1]-s.a[1])*dz)/len,0.0f,1.0f):0;
+    const float x=p[0]-s.a[0]-dx*t,z=p[1]-s.a[1]-dz*t;
+    return x*x+z*z;
+}
+// Exact contour of the linearly blended coverage inside one terrain triangle.
+inline bool GrassContour(const std::array<GrassPoint,3>& p,const std::array<float,3>& coverage,float threshold,GrassSegment& result) {
+    std::array<GrassPoint,3> hits{};unsigned count=0;
+    for(unsigned i=0;i<3;++i){const unsigned j=(i+1)%3;
+        if((coverage[i]>=threshold)==(coverage[j]>=threshold))continue;
+        const float t=(threshold-coverage[i])/(coverage[j]-coverage[i]);
+        hits[count++]={std::lerp(p[i][0],p[j][0],t),std::lerp(p[i][1],p[j][1],t)};
+    }
+    if(count!=2)return false;
+    result={hits[0],hits[1]};return true;
+}
 inline float GrassDistanceDensity(float distance,float range) {
     const float near=std::min(32.0f,range*0.40f);
     const float t=std::clamp((distance-near)/std::max(range-near,1.0f),0.0f,1.0f);
@@ -92,6 +136,7 @@ inline float GrassFade(float distance,float range) {
 inline bool ValidVegetation(const VegetationSettings& s) {
     const auto between=[](float v,float lo,float hi){return std::isfinite(v)&&v>=lo&&v<=hi;};
     return s.mesh>=0&&s.mesh<int(kVegetationNames.size())&&between(s.density,0,32)&&between(s.width,0.25f,2.5f)&&between(s.clumpStrength,0,1)&&between(s.clumpSize,1,40)&&between(s.groundTint,0,1)&&
+      IsLocalVegetation(s.mixMesh2)&&IsLocalVegetation(s.mixMesh3)&&between(s.mixWeight2,0,1)&&between(s.mixWeight3,0,1)&&between(s.bleedMargin,0,12)&&between(s.bleedStrength,0,0.5f)&&between(s.bleedPatchSize,0.5f,15)&&s.instanceLimit>=4096&&s.instanceLimit<=131072&&
       between(s.minCoverage,0.1f,1)&&between(s.minSlope,0,60)&&between(s.maxSlope,1,65)&&s.minSlope<s.maxSlope&&
       between(s.range,30,240)&&between(s.minHeight,0.05f,5)&&between(s.maxHeight,0.05f,5)&&s.minHeight<=s.maxHeight&&
       between(s.alignment,0,1)&&between(s.wind,0,0.5f)&&between(s.minAltitude,0,171)&&
@@ -103,10 +148,11 @@ inline bool SaveVegetation(const std::filesystem::path& p,const VegetationSettin
         if(p.empty()||!ValidVegetation(s)) throw std::runtime_error("Invalid vegetation settings or unavailable editor state");
         std::filesystem::create_directories(p.parent_path());
         std::ofstream out(tmp,std::ios::trunc);
-        out<<std::setprecision(9)<<"PW_VEGETATION_3\n"<<s.enabled<<' '<<s.mesh<<' '<<s.density<<' '<<s.minCoverage<<' '
+        out<<std::setprecision(9)<<"PW_VEGETATION_4\n"<<s.enabled<<' '<<s.mesh<<' '<<s.density<<' '<<s.minCoverage<<' '
            <<s.minSlope<<' '<<s.maxSlope<<' '<<s.range<<' '<<s.minHeight<<' '<<s.maxHeight<<' '<<s.alignment<<' '
-           <<s.wind<<' '<<s.minAltitude<<' '<<s.maxAltitude<<' '<<s.width<<' '<<s.clumpStrength<<' '<<s.clumpSize<<' '<<s.groundTint<<'\n';
+           <<s.wind<<' '<<s.minAltitude<<' '<<s.maxAltitude<<' '<<s.width<<' '<<s.clumpStrength<<' '<<s.clumpSize<<' '<<s.groundTint<<' '<<s.mixMesh2<<' '<<s.mixMesh3<<' '<<s.mixWeight2<<' '<<s.mixWeight3<<' '<<s.bleedMargin<<' '<<s.bleedStrength<<' '<<s.bleedPatchSize<<' '<<s.instanceLimit<<'\n';
         for(bool enabled:s.layers)out<<(enabled?'1':'0');
+        out<<'\n';for(bool enabled:s.bleedLayers)out<<(enabled?'1':'0');
         out<<'\n';out.close();
         if(!out)throw std::runtime_error("Vegetation settings write failed");
         std::filesystem::rename(tmp,p);error.clear();return true;
@@ -115,13 +161,16 @@ inline bool SaveVegetation(const std::filesystem::path& p,const VegetationSettin
 inline bool LoadVegetation(const std::filesystem::path& p,VegetationSettings& s) {
     try {
         if(p.empty()||!std::filesystem::is_regular_file(p)||std::filesystem::file_size(p)>4096)return false;
-        std::ifstream in(p);std::string version,bits,extra;VegetationSettings c;
+        std::ifstream in(p);std::string version,bits,bleedBits,extra;VegetationSettings c;
         if(!(in>>version>>c.enabled>>c.mesh>>c.density>>c.minCoverage>>c.minSlope>>c.maxSlope>>c.range
              >>c.minHeight>>c.maxHeight>>c.alignment>>c.wind>>c.minAltitude>>c.maxAltitude))return false;
-        if(version=="PW_VEGETATION_3"){if(!(in>>c.width>>c.clumpStrength>>c.clumpSize>>c.groundTint))return false;}
+        if(version=="PW_VEGETATION_4"){if(!(in>>c.width>>c.clumpStrength>>c.clumpSize>>c.groundTint>>c.mixMesh2>>c.mixMesh3>>c.mixWeight2>>c.mixWeight3>>c.bleedMargin>>c.bleedStrength>>c.bleedPatchSize>>c.instanceLimit))return false;}
+        else if(version=="PW_VEGETATION_3"){if(!(in>>c.width>>c.clumpStrength>>c.clumpSize>>c.groundTint))return false;}
         else if(version=="PW_VEGETATION_2"){if(!(in>>c.width))return false;}
         else if(version!="PW_VEGETATION_1")return false;
-        if(!(in>>bits)||bits.size()!=256||!ValidVegetation(c)||(in>>extra))return false;
+        if(!(in>>bits)||bits.size()!=256||!ValidVegetation(c))return false;
+        if(version=="PW_VEGETATION_4"){if(!(in>>bleedBits)||bleedBits.size()!=256)return false;for(unsigned i=0;i<256;++i){if(bleedBits[i]!='0'&&bleedBits[i]!='1')return false;c.bleedLayers[i]=bleedBits[i]=='1';}}
+        if(in>>extra)return false;
         for(unsigned i=0;i<256;++i){if(bits[i]!='0'&&bits[i]!='1')return false;c.layers[i]=bits[i]=='1';}
         s=c;return true;
     }catch(...){return false;}
