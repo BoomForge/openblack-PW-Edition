@@ -12,11 +12,12 @@ int main(){
     auto path=dir/"visual-custom.cfg";
     Config a,b; a.pwShadowQuality=4;a.pwTerrainNormalSmooth=0.75f;a.pwTemperature=-0.4f;a.pwPBR=true;a.pwDistanceDOF=0.25f;a.pwDOFStart=300.0f;a.pwDOFRange=800.0f;a.pwTerrainTextureScale=4.5f;a.pwTerrainBumpScale=2.0f;a.pwTerrainDetailScale=24.0f;a.pwTerrainBumpAmount=0.75f;a.pwTerrainDetailAmount=0.25f;
     a.pwShoreFoam=true;a.pwFoamIntensity=0.75f;a.pwFoamWidth=8;a.pwFoamSpeed=0.8f;a.pwFoamBreakup=0.65f;a.pwFoamWash=0.55f;
+    a.pwFoamTextured=true;a.pwFoamUseOverride=true;a.pwFoamTextureScale=12;a.pwFoamFlow=0.65f;
     std::string error;
     assert(pw::SaveVisualSettings(a,path,error));
     b.unrelated=99;
     assert(pw::LoadVisualSettings(b,path,error));
-    assert(b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.75f&&b.pwTemperature==-0.4f&&b.pwPBR&&b.pwDistanceDOF==0.25f&&b.pwDOFStart==300.0f&&b.pwDOFRange==800.0f&&b.pwTerrainTextureScale==4.5f&&b.pwTerrainBumpScale==2.0f&&b.pwTerrainDetailScale==24.0f&&b.pwTerrainBumpAmount==0.75f&&b.pwTerrainDetailAmount==0.25f&&b.unrelated==99&&b.pwShoreFoam&&b.pwFoamIntensity==0.75f&&b.pwFoamWidth==8&&b.pwFoamSpeed==0.8f&&b.pwFoamBreakup==0.65f&&b.pwFoamWash==0.55f);
+    assert(b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.75f&&b.pwTemperature==-0.4f&&b.pwPBR&&b.pwDistanceDOF==0.25f&&b.pwDOFStart==300.0f&&b.pwDOFRange==800.0f&&b.pwTerrainTextureScale==4.5f&&b.pwTerrainBumpScale==2.0f&&b.pwTerrainDetailScale==24.0f&&b.pwTerrainBumpAmount==0.75f&&b.pwTerrainDetailAmount==0.25f&&b.unrelated==99&&b.pwShoreFoam&&b.pwFoamIntensity==0.75f&&b.pwFoamWidth==8&&b.pwFoamSpeed==0.8f&&b.pwFoamBreakup==0.65f&&b.pwFoamWash==0.55f&&b.pwFoamTextured&&b.pwFoamUseOverride&&b.pwFoamTextureScale==12&&b.pwFoamFlow==0.65f);
     {std::ofstream out(path);out<<"PW_VISUAL_1\npwShadowQuality 999\npwTerrainNormalSmooth 0.3\n";}
     assert(pw::LoadVisualSettings(b,path,error)&&b.pwShadowQuality==4&&b.pwTerrainNormalSmooth==0.3f);
     {std::ofstream out(path);out<<"PW_VISUAL_1\npwShadowQuality 1\npwTerrainNormalSmooth invalid\n";}

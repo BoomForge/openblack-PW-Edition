@@ -48,6 +48,10 @@
     X(float,pwFoamSpeed,0,2) \
     X(float,pwFoamBreakup,0,1) \
     X(float,pwFoamWash,0,1) \
+    X(bool,pwFoamTextured,0,1) \
+    X(bool,pwFoamUseOverride,0,1) \
+    X(float,pwFoamTextureScale,3,40) \
+    X(float,pwFoamFlow,0,2) \
     X(float,pwContrast,-1,1) \
     X(int,pwShadowQuality,0,4) \
     X(float,pwShadowStrength,0,1) \

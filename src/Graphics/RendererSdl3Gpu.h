@@ -144,6 +144,10 @@ private:
 	uint32_t _identityMatrixOffset {};
 	std::map<entt::id_type, uint32_t> _entityBoneOffsets;
 	Texture2dUniquePtr _whiteTexture;
+    Texture2dUniquePtr _pwFoamTexture;
+    uint32_t _pwFoamReload=0;
+    bool _pwFoamAttempted=false,_pwFoamOverride=false;
+    void PrepareFoamTexture() noexcept;
 	SDL_GPUTexture* _depthStencil {};
 	bool _depthSampleable {};
 	SDL_GPUGraphicsPipeline* _postPipeline {};

@@ -675,7 +675,33 @@ bool Gui::ShowMenu() noexcept
                 edited |= ImGui::SliderFloat("Animation speed",&graphics.pwFoamSpeed,0,2,"%.2f");
                 edited |= ImGui::SliderFloat("Edge breakup",&graphics.pwFoamBreakup,0,1,"%.2f");
                 edited |= ImGui::SliderFloat("Wave wash / sea foam",&graphics.pwFoamWash,0,1,"%.2f");
-                ImGui::TextWrapped("Animated terrain-coast foam. No extra geometry or passes. Save as Custom to retain. Object intersection foam is not included.");
+                edited |= ImGui::Checkbox("Textured foam (Crest)",&graphics.pwFoamTextured);
+                edited |= ImGui::SliderFloat("Texture repeat size",&graphics.pwFoamTextureScale,3,40,"%.1f");
+                edited |= ImGui::SliderFloat("Shore-directed flow",&graphics.pwFoamFlow,0,2,"%.2f");
+                edited |= ImGui::Checkbox("Use custom foam.png if present",&graphics.pwFoamUseOverride);
+                if(ImGui::Button("Reload foam texture"))++graphics.pwFoamReload;
+                static std::string foamPath,foamStatus;
+                ImGui::InputText("Replacement PNG path",&foamPath);
+                if(ImGui::Button("Import / replace custom foam PNG")){
+                    try {
+                        pw::Image image;std::string error;
+                        const auto root=pw::Root();
+                        if(root.empty())throw std::runtime_error("No configured texture override directory");
+                        if(!pw::ReadPNG(foamPath,image,error,2048)||image.width!=image.height)
+                            throw std::runtime_error(error.empty()?"Choose a square PNG (up to 2048)":error);
+                        const auto target=root/"water"/"foam.png";
+                        std::filesystem::create_directories(target.parent_path());
+                        auto temp=target;temp+=".tmp";
+                        if(std::filesystem::path(foamPath)!=target){
+                            std::filesystem::copy_file(foamPath,temp,std::filesystem::copy_options::overwrite_existing);
+                            std::filesystem::rename(temp,target);
+                        }
+                        graphics.pwFoamUseOverride=true;++graphics.pwFoamReload;edited=true;foamStatus="Custom foam imported";
+                    }catch(const std::exception& e){foamStatus=e.what();}
+                }
+                if(!foamStatus.empty())ImGui::TextWrapped("%s",foamStatus.c_str());
+                ImGui::TextWrapped("%s",graphics.pwFoamTextureStatus.c_str());
+                ImGui::TextWrapped("Crest foam texture (MIT); procedural fallback. Custom file: texture-overrides/water/foam.png. No extra geometry or passes. Save as Custom to retain settings.");
                 ImGui::EndMenu();
             }
 			ImGui::TextWrapped("HDR uses a floating-point scene target where supported. Surface relief is estimated from colour, not a true normal map. AO/haze require sampleable depth.");

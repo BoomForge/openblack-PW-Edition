@@ -42,13 +42,15 @@ Deterministic terrain-aware scatter, grass-only material/slope/height filtering,
 Wind with coherent gusts, separate trunk stability and leaf motion, optional foliage transmission, alpha-safe material and shadow matching, preserve remastered UVs and silhouettes. Keep deformation GPU-side and scalable. Acceptance: vegetation visibly alive, no swimming textures or mismatched shadow motion, disabled fallback.
 
 ## R05 — Water and shoreline (In progress; owner reprioritised)
+R05-P2 source preview: verified Crest Foam2.png (MIT, upstream pinned blob), bundled notice, custom local import/reload, two-phase shore-directed flow with mip-filtered mask, procedural fallback; build/runtime pending. Owner confirms P1 works but rejects chunky visuals. R05-P1 dedicated build/publish 49291774533 passed.
 R05-P1 source preview: cached terrain coastal-alpha contour distance field, optional animated water shader foam, broken shoreline and wash/bubbles, five persistent controls, no extra geometry/pass. CI/runtime pending. Legacy plane lacks true bathymetry; object intersections and crest foam deferred until profiled. Owner minimum 60 FPS; verify incremental frame cost before acceptance.
 Improve wave normals, Fresnel/reflection, shallow-water colour and smooth shoreline/foam; avoid costly mandatory refraction/reflection passes. Coordinate with R02. Acceptance: no hard coast seams, underwater/above-water transition, reflections stable, configurable cost.
 
 ## R06 — Terrain materials and detail (Planned)
 Authored/generated terrain normal/roughness support, detail tiling and mip filtering with material blends, reduce stretched cliff textures via slope-aware/triplanar optional path, investigate render-only geometric smoothing/tessellation only after validating original collision/placement. Acceptance: smoother appearance without changing gameplay terrain heights or breaking LND import; configurable memory budget.
 
-## R07 — Atmosphere and sky (Planned)
+## R07 — Atmosphere and sky (Research / design complete; implementation planned)
+Owner requests dynamic weather and low-overhead GameGuru MAX-style clouds. See [PW-WEATHER-DESIGN.md](docs/PW-WEATHER-DESIGN.md) for W01–W05: deterministic transitions, projected layered clouds in existing sky, cloud shadows/ambient/wind, local rain/wetness, optional volumetrics only after measurement. No weather implementation yet. Target >=60 FPS and provisional <=1 ms cloud overhead.
 Sky/ambient environment lighting and colour continuity through time of day; optional height fog, sunlight shafts and low-resolution volumetric approximation with bounded samples. Evaluate true bloom/tonemapping and full linear-light path/IBL in staged work, not a rewrite. Acceptance: daylight/dusk/night consistency, no sky boundary halos, optional effects with cheap fallback.
 
 ## R08 — Advanced asset support (Planned)

@@ -97,6 +97,10 @@ struct EngineConfig
 	bool pwCoastalAOProtection {true};
     bool pwShoreFoam {false}; // Opt-in while GPU appearance/performance is validated.
     float pwFoamIntensity {0.75f},pwFoamWidth {8.0f},pwFoamSpeed {0.8f},pwFoamBreakup {0.65f},pwFoamWash {0.55f};
+    bool pwFoamTextured {true},pwFoamUseOverride {true};
+    float pwFoamTextureScale {12.0f},pwFoamFlow {0.65f};
+    uint32_t pwFoamReload {0};
+    std::string pwFoamTextureStatus;
 	float pwContrast {0.18f};
 	int pwShadowQuality {1}; // 0 off, 1 512, 2 1024, 3 2048
 	float pwShadowStrength {0.62f};

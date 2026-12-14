@@ -663,8 +663,43 @@ bool RendererSdl3Gpu::PrepareShadowTarget(unsigned size,TextureFormat colorForma
 	return true;
 }
 
+void RendererSdl3Gpu::PrepareFoamTexture() noexcept
+{
+    auto& cfg=Locator::config::value();
+    if(!cfg.pwShoreFoam||!cfg.pwFoamTextured||cfg.pwOriginalComparison)return;
+    if(_pwFoamAttempted&&_pwFoamReload==cfg.pwFoamReload&&_pwFoamOverride==cfg.pwFoamUseOverride)return;
+    _pwFoamAttempted=true;_pwFoamReload=cfg.pwFoamReload;_pwFoamOverride=cfg.pwFoamUseOverride;
+    try {
+        const auto root=pw::Root();
+        const auto custom=root.empty()?std::filesystem::path{}:root/"water"/"foam.png";
+        const char* env=std::getenv("PW_FOAM_DEFAULT");
+        const auto bundled=env&&*env?std::filesystem::path(env):std::filesystem::path("../share/pw/water/Foam2.png");
+        std::string error,customError;
+        auto load=[&](const std::filesystem::path& path){
+            pw::Image im;
+            if(!pw::ReadPNG(path,im,error,2048)||im.width!=im.height){if(error.empty())error="Missing or non-square PNG";return false;}
+            // Data mipmaps preserve mask intensity rather than treating it as sRGB colour.
+            auto candidate=CreateTexture2d("PW foam mask",im.rgba,glm::u16vec2(im.width,im.height),1,
+                TextureFormat::RGBA8,Wrapping::Repeat,Filter::LinearDataMipmap);
+            if(!candidate){error="GPU upload failed";return false;}
+            _pwFoamTexture=std::move(candidate);
+            return true;
+        };
+        if(cfg.pwFoamUseOverride&&!custom.empty()&&std::filesystem::exists(custom)){
+            if(load(custom)){cfg.pwFoamTextureStatus="Custom foam.png loaded";return;}
+            customError=error;
+        }
+        if(load(bundled)){
+            cfg.pwFoamTextureStatus=customError.empty()?"Crest Foam2 loaded (MIT)":("Custom rejected: "+customError+"; using Crest");
+            return;
+        }
+        _pwFoamTexture.reset();cfg.pwFoamTextureStatus="Foam texture unavailable; procedural fallback";
+    }catch(const std::exception& e){_pwFoamTexture.reset();cfg.pwFoamTextureStatus=e.what();}
+}
+
 void RendererSdl3Gpu::DrawScene(const DrawSceneDesc& drawDesc) noexcept
 {
+    if(drawDesc.drawWater)PrepareFoamTexture();
 	auto& profiler = Locator::profiler::value();
 
 	SDL_GPUCommandBuffer* cmdBufferMain = SDL_AcquireGPUCommandBuffer(_gpuDevice.get());
@@ -1072,11 +1107,14 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
             const auto* island=desc.drawIsland&&Locator::terrainSystem::has_value()?&Locator::terrainSystem::value():nullptr;
             const auto* shore=island&&config.pwShoreFoam?island->PWShoreField():nullptr;
             const auto& shoreTexture=shore?*shore:*_whiteTexture;
-			const std::array<SDL_GPUTextureSamplerBinding, 4> bindings {{
+            const bool textured=shore&&config.pwFoamTextured&&bool(_pwFoamTexture);
+            const auto& foamTexture=textured?*_pwFoamTexture:*_whiteTexture;
+			const std::array<SDL_GPUTextureSamplerBinding, 5> bindings {{
 			    {toSdl((Locator::config::value().pwOriginalComparison?*diffuse:diffuse->Active()).handle), toSdl((Locator::config::value().pwOriginalComparison?*diffuse:diffuse->Active()).samplerHandle)},
 			    {toSdl((Locator::config::value().pwOriginalComparison?*alpha:alpha->Active()).handle), toSdl((Locator::config::value().pwOriginalComparison?*alpha:alpha->Active()).samplerHandle)},
 			    {toSdl(reflection.colorAttachment), toSdl(reflection.colorSampler)},
                 {toSdl(shoreTexture.handle),toSdl(shoreTexture.samplerHandle)},
+                {toSdl(foamTexture.handle),toSdl(foamTexture.samplerHandle)},
 			}};
 			SDL_BindGPUFragmentSamplers(renderPass, 0, bindings.data(), static_cast<uint32_t>(bindings.size()));
 			struct WaterCamera
@@ -1088,10 +1126,11 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			const float skyType = Locator::skySystem::value().GetCurrentSkyType();
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, &waterCamera, sizeof(waterCamera));
 			const float time=static_cast<float>(std::fmod(std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count(),4096.0));
-            const std::array<glm::vec4,3> waterSettings{{
+            const std::array<glm::vec4,4> waterSettings{{
                 {skyType,shore?std::clamp(config.pwFoamIntensity,0.0f,1.0f):0.0f,std::clamp(config.pwFoamWidth,3.0f,16.0f),time},
                 shore?island->PWShoreFieldBounds():glm::vec4(0),
-                {std::clamp(config.pwFoamSpeed,0.0f,2.0f),std::clamp(config.pwFoamBreakup,0.0f,1.0f),std::clamp(config.pwFoamWash,0.0f,1.0f),0}
+                {std::clamp(config.pwFoamSpeed,0.0f,2.0f),std::clamp(config.pwFoamBreakup,0.0f,1.0f),std::clamp(config.pwFoamWash,0.0f,1.0f),0},
+                {textured?1.0f:0.0f,std::clamp(config.pwFoamTextureScale,3.0f,40.0f),std::clamp(config.pwFoamFlow,0.0f,2.0f),float(foamTexture.resolution.x)}
             }};
             SDL_PushGPUFragmentUniformData(commandBuffer,0,waterSettings.data(),sizeof(waterSettings));
 			DrawGeometry(renderPass, pipelines.water, ocean.GetMesh());

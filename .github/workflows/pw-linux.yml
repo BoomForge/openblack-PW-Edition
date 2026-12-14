@@ -119,6 +119,9 @@ jobs:
           mkdir -p dist/BW-PW
           cmake --install cmake-build-presets/ninja-multi-vcpkg --config Release --prefix "$PWD/dist/BW-PW/runtime"
           cp pw-linux/play.sh pw-linux/install-desktop.sh pw-linux/pw_manager.py pw-linux/README.md HANDOFF.md dist/BW-PW/
+          mkdir -p dist/BW-PW/runtime/share/pw/water
+          cp assets/pw/water/Foam2.png assets/pw/water/CREST-LICENSE.txt dist/BW-PW/runtime/share/pw/water/
+          test "$(git hash-object dist/BW-PW/runtime/share/pw/water/Foam2.png)" = 452ab8aea03eae7852f114ec5ce5da9c3b439e82
           printf '{"build":%s,"commit":"%s"}\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > dist/BW-PW/build-info.json
           python3 -m py_compile pw-linux/pw_manager.py
           python3 pw-linux/test_manager.py
