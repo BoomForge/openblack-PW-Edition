@@ -141,6 +141,7 @@ void LandIsland::LoadFromFile(const std::filesystem::path& path)
     _pwOriginalLayers=std::move(rgba5TextureData);
     _pwLandscape=path.stem().string();
     _pwVegetation={};
+    PWInvalidateVegetation();
     pw::LoadVegetation(PWVegetationPath(),_pwVegetation);
     _pwTiling={};
     std::string tilingError;
@@ -317,6 +318,16 @@ bool LandIsland::PWSaveVegetation(std::string& error)
 {
     return pw::SaveVegetation(PWVegetationPath(),_pwVegetation,error);
 }
+bool LandIsland::PWReloadVegetation(std::string& error)
+{
+    if(!pw::LoadVegetation(PWVegetationPath(),_pwVegetation)){error="No valid saved island vegetation";return false;}
+    error.clear();return true;
+}
+std::filesystem::path LandIsland::PWVegetationPresetDirectory() const
+{
+    const auto p=PWVegetationPath();
+    return p.empty()?std::filesystem::path{}:p.parent_path()/"vegetation-presets";
+}
 std::filesystem::path LandIsland::PWTilingPath() const
 {
     const auto root=pw::Root();
@@ -333,7 +344,7 @@ bool LandIsland::PWSetLayerTiling(unsigned layer,float value,std::string& error)
     if(_pwTiling[layer]==value){error.clear();return true;}
     auto candidate=_pwTiling;candidate[layer]=value;
     if(!pw::SaveTerrainTiling(PWTilingPath(),candidate,error)) return false;
-    _pwTiling=candidate;return true;
+    _pwTiling=candidate;PWInvalidateVegetation();return true;
 }
 bool LandIsland::PWLayerReplaced(unsigned layer) const
 {
@@ -435,6 +446,7 @@ bool LandIsland::PWChangeLayer(unsigned layer,const std::filesystem::path& sourc
         _materialArray=std::move(candidate);
         _pwAppliedLayers=std::move(applied);
         _pwVegetationAlbedo=std::move(proxy);
+        PWInvalidateVegetation();
         error.clear();
         return true;
     }

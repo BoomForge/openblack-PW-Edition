@@ -15,6 +15,9 @@ int main(){
     assert(pw::GrassContour({{{0,0},{10,0},{0,10}}},{1,0,0},0.5f,edge));
     assert(std::abs(pw::GrassSegmentDistance2({0,0},edge)-12.5f)<0.001f);
     assert(!pw::GrassContour({{{0,0},{10,0},{0,10}}},{0,0,0},0.5f,edge));
+    assert(pw::GrassCacheReusable(0.1,0.5f,1)&&!pw::GrassCacheReusable(0.3,0,1)&&!pw::GrassCacheReusable(0.1,2,1)&&!pw::GrassCacheReusable(0.1,0,0.95f));
+    assert(!pw::ValidVegetationPresetName("../bad")&&!pw::ValidVegetationPresetName(" bad")&&pw::ValidVegetationPresetName("Dense Meadow 1"));
+    s.surfaceDetail=0.9f;s.presetName="Dense Meadow 1";
     s.mixWeight2=0.45f;s.mixWeight3=0.15f;s.bleedMargin=3;s.bleedLayers[4]=true;s.instanceLimit=65536;
     assert(pw::GrassCandidateCount(50,1,12)==50&&pw::GrassCandidateCount(50,4,12)==200&&pw::GrassCandidateCount(50,0,12)==0);
     assert(pw::GrassCandidateCount(1000,4,12)==2048);
@@ -47,7 +50,14 @@ int main(){
     assert(pw::GrassFade(140,140)==0&&pw::GrassFade(50,140)==1);
     auto p=std::filesystem::temp_directory_path()/("pw-grass-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))/"vegetation.cfg";
     std::string error;assert(pw::SaveVegetation(p,s,error));pw::VegetationSettings t;
-    assert(pw::LoadVegetation(p,t)&&t.enabled&&t.layers[8]&&!t.layers[4]&&t.maxSlope==s.maxSlope&&t.mesh==8&&t.width==1.75f&&t.density==3.0f&&t.clumpStrength==0.9f&&t.clumpSize==12&&t.groundTint==0.75f&&t.mixWeight2==0.45f&&t.mixWeight3==0.15f&&t.bleedMargin==3&&t.bleedLayers[4]&&t.instanceLimit==65536);
+    assert(pw::LoadVegetation(p,t)&&t.enabled&&t.layers[8]&&!t.layers[4]&&t.maxSlope==s.maxSlope&&t.mesh==8&&t.width==1.75f&&t.density==3.0f&&t.clumpStrength==0.9f&&t.clumpSize==12&&t.groundTint==0.75f&&t.mixWeight2==0.45f&&t.mixWeight3==0.15f&&t.bleedMargin==3&&t.bleedLayers[4]&&t.instanceLimit==65536&&t.surfaceDetail==0.9f&&t.presetName=="Dense Meadow 1");
+    auto dir=p.parent_path()/"presets";
+    assert(pw::SaveNamedVegetation(dir,"Meadow",s,false,error)&&s.presetName=="Meadow");
+    assert(!pw::SaveNamedVegetation(dir,"Meadow",s,false,error));
+    assert(pw::ListVegetationPresets(dir)==std::vector<std::string>{"Meadow"});
+    s.density=12;assert(pw::LoadNamedVegetation(dir,"Meadow",s,error)&&s.density==3.0f);
+    assert(!pw::LoadNamedVegetation(dir,"../Meadow",s,error));
+    assert(pw::SaveNamedVegetation(dir,"Meadow",s,true,error));
     s.minSlope=60;assert(!pw::SaveVegetation(p,s,error));assert(pw::LoadVegetation(p,t)&&t.maxSlope==40);
     {std::ofstream out(p);out<<"PW_VEGETATION_3\n1 8 2 0.7 0 40 140 0.35 0.8 0 0.15 0.5 171 1.5 0.65 7 0.85\n"<<std::string(256,'0')<<"\n";}
     assert(pw::LoadVegetation(p,t)&&t.mixWeight2==0&&t.bleedMargin==0&&t.instanceLimit==131072);

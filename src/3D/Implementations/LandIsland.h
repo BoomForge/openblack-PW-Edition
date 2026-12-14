@@ -56,6 +56,9 @@ public:
     pw::VegetationSettings* PWVegetation() override { return &_pwVegetation; }
     [[nodiscard]] const std::vector<pw::Image>* PWVegetationAlbedo() const override {return &_pwVegetationAlbedo;}
     bool PWSaveVegetation(std::string& error) override;
+    bool PWReloadVegetation(std::string& error) override;
+    [[nodiscard]] std::filesystem::path PWVegetationPresetDirectory() const override;
+    [[nodiscard]] uint64_t PWVegetationRevision() const override {return _pwVegetationRevision;}
     [[nodiscard]] const std::string& PWLandscapeName() const override { return _pwLandscape; }
     [[nodiscard]] pw::Image PWLayerImage(unsigned layer,bool original) const override;
     [[nodiscard]] bool PWLayerReplaced(unsigned layer) const override;
@@ -81,6 +84,8 @@ private:
     std::string _pwLandscape;
     pw::TerrainTiling _pwTiling{};
     pw::VegetationSettings _pwVegetation{};
+    uint64_t _pwVegetationRevision=0;
+    void PWInvalidateVegetation(){static uint64_t serial=0;_pwVegetationRevision=++serial;}
     std::vector<pw::Image> _pwVegetationAlbedo;
     std::filesystem::path PWVegetationPath() const;
     std::filesystem::path PWTilingPath() const;

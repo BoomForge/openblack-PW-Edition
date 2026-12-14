@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <string>
 #include <stdexcept>
+#include <vector>
 
 namespace pw {
 inline constexpr std::array<unsigned,8> kVegetationMeshes{591,594,595,573,574,575,360,361};
@@ -29,6 +30,9 @@ struct VegetationSettings {
     float bleedMargin=0,bleedStrength=0.16f,bleedPatchSize=3;
     unsigned instanceLimit=131072;
     std::array<bool,256> bleedLayers{};
+    float surfaceDetail=0.75f;
+    std::string presetName;
+    bool operator==(const VegetationSettings&) const = default;
 };
 inline float LayerCoverage(const std::array<bool,256>& allowed,const std::array<uint8_t,3>& a,const std::array<uint8_t,3>& b,
                       const std::array<uint8_t,3>& blend,const std::array<float,3>& w) {
@@ -133,9 +137,18 @@ inline std::array<float,3> GrassWeights(uint32_t seed) {
 inline float GrassFade(float distance,float range) {
     return std::clamp((range-distance)/std::max(range*0.2f,1.0f),0.0f,1.0f);
 }
+inline bool ValidVegetationPresetName(const std::string& name) {
+    if(name.empty()||name.size()>48||name.front()==' '||name.back()==' ')return false;
+    return std::all_of(name.begin(),name.end(),[](unsigned char c){
+        return (c>='A'&&c<='Z')||(c>='a'&&c<='z')||(c>='0'&&c<='9')||c==' '||c=='-'||c=='_';
+    });
+}
+inline std::filesystem::path VegetationPresetPath(const std::filesystem::path& dir,const std::string& name) {
+    return dir.empty()||!ValidVegetationPresetName(name)?std::filesystem::path{}:dir/(name+".cfg");
+}
 inline bool ValidVegetation(const VegetationSettings& s) {
     const auto between=[](float v,float lo,float hi){return std::isfinite(v)&&v>=lo&&v<=hi;};
-    return s.mesh>=0&&s.mesh<int(kVegetationNames.size())&&between(s.density,0,32)&&between(s.width,0.25f,2.5f)&&between(s.clumpStrength,0,1)&&between(s.clumpSize,1,40)&&between(s.groundTint,0,1)&&
+    return (s.presetName.empty()||ValidVegetationPresetName(s.presetName))&&between(s.surfaceDetail,0,1)&&s.mesh>=0&&s.mesh<int(kVegetationNames.size())&&between(s.density,0,32)&&between(s.width,0.25f,2.5f)&&between(s.clumpStrength,0,1)&&between(s.clumpSize,1,40)&&between(s.groundTint,0,1)&&
       IsLocalVegetation(s.mixMesh2)&&IsLocalVegetation(s.mixMesh3)&&between(s.mixWeight2,0,1)&&between(s.mixWeight3,0,1)&&between(s.bleedMargin,0,12)&&between(s.bleedStrength,0,0.5f)&&between(s.bleedPatchSize,0.5f,15)&&s.instanceLimit>=4096&&s.instanceLimit<=131072&&
       between(s.minCoverage,0.1f,1)&&between(s.minSlope,0,60)&&between(s.maxSlope,1,65)&&s.minSlope<s.maxSlope&&
       between(s.range,30,240)&&between(s.minHeight,0.05f,5)&&between(s.maxHeight,0.05f,5)&&s.minHeight<=s.maxHeight&&
@@ -148,9 +161,9 @@ inline bool SaveVegetation(const std::filesystem::path& p,const VegetationSettin
         if(p.empty()||!ValidVegetation(s)) throw std::runtime_error("Invalid vegetation settings or unavailable editor state");
         std::filesystem::create_directories(p.parent_path());
         std::ofstream out(tmp,std::ios::trunc);
-        out<<std::setprecision(9)<<"PW_VEGETATION_4\n"<<s.enabled<<' '<<s.mesh<<' '<<s.density<<' '<<s.minCoverage<<' '
+        out<<std::setprecision(9)<<"PW_VEGETATION_5\n"<<s.enabled<<' '<<s.mesh<<' '<<s.density<<' '<<s.minCoverage<<' '
            <<s.minSlope<<' '<<s.maxSlope<<' '<<s.range<<' '<<s.minHeight<<' '<<s.maxHeight<<' '<<s.alignment<<' '
-           <<s.wind<<' '<<s.minAltitude<<' '<<s.maxAltitude<<' '<<s.width<<' '<<s.clumpStrength<<' '<<s.clumpSize<<' '<<s.groundTint<<' '<<s.mixMesh2<<' '<<s.mixMesh3<<' '<<s.mixWeight2<<' '<<s.mixWeight3<<' '<<s.bleedMargin<<' '<<s.bleedStrength<<' '<<s.bleedPatchSize<<' '<<s.instanceLimit<<'\n';
+           <<s.wind<<' '<<s.minAltitude<<' '<<s.maxAltitude<<' '<<s.width<<' '<<s.clumpStrength<<' '<<s.clumpSize<<' '<<s.groundTint<<' '<<s.mixMesh2<<' '<<s.mixMesh3<<' '<<s.mixWeight2<<' '<<s.mixWeight3<<' '<<s.bleedMargin<<' '<<s.bleedStrength<<' '<<s.bleedPatchSize<<' '<<s.instanceLimit<<' '<<s.surfaceDetail<<' '<<std::quoted(s.presetName)<<'\n';
         for(bool enabled:s.layers)out<<(enabled?'1':'0');
         out<<'\n';for(bool enabled:s.bleedLayers)out<<(enabled?'1':'0');
         out<<'\n';out.close();
@@ -164,15 +177,50 @@ inline bool LoadVegetation(const std::filesystem::path& p,VegetationSettings& s)
         std::ifstream in(p);std::string version,bits,bleedBits,extra;VegetationSettings c;
         if(!(in>>version>>c.enabled>>c.mesh>>c.density>>c.minCoverage>>c.minSlope>>c.maxSlope>>c.range
              >>c.minHeight>>c.maxHeight>>c.alignment>>c.wind>>c.minAltitude>>c.maxAltitude))return false;
-        if(version=="PW_VEGETATION_4"){if(!(in>>c.width>>c.clumpStrength>>c.clumpSize>>c.groundTint>>c.mixMesh2>>c.mixMesh3>>c.mixWeight2>>c.mixWeight3>>c.bleedMargin>>c.bleedStrength>>c.bleedPatchSize>>c.instanceLimit))return false;}
+        if(version=="PW_VEGETATION_5"||version=="PW_VEGETATION_4"){if(!(in>>c.width>>c.clumpStrength>>c.clumpSize>>c.groundTint>>c.mixMesh2>>c.mixMesh3>>c.mixWeight2>>c.mixWeight3>>c.bleedMargin>>c.bleedStrength>>c.bleedPatchSize>>c.instanceLimit))return false;}
         else if(version=="PW_VEGETATION_3"){if(!(in>>c.width>>c.clumpStrength>>c.clumpSize>>c.groundTint))return false;}
         else if(version=="PW_VEGETATION_2"){if(!(in>>c.width))return false;}
         else if(version!="PW_VEGETATION_1")return false;
+        if(version=="PW_VEGETATION_5"&&!(in>>c.surfaceDetail>>std::quoted(c.presetName)))return false;
         if(!(in>>bits)||bits.size()!=256||!ValidVegetation(c))return false;
-        if(version=="PW_VEGETATION_4"){if(!(in>>bleedBits)||bleedBits.size()!=256)return false;for(unsigned i=0;i<256;++i){if(bleedBits[i]!='0'&&bleedBits[i]!='1')return false;c.bleedLayers[i]=bleedBits[i]=='1';}}
+        if(version=="PW_VEGETATION_5"||version=="PW_VEGETATION_4"){if(!(in>>bleedBits)||bleedBits.size()!=256)return false;for(unsigned i=0;i<256;++i){if(bleedBits[i]!='0'&&bleedBits[i]!='1')return false;c.bleedLayers[i]=bleedBits[i]=='1';}}
         if(in>>extra)return false;
         for(unsigned i=0;i<256;++i){if(bits[i]!='0'&&bits[i]!='1')return false;c.layers[i]=bits[i]=='1';}
         s=c;return true;
     }catch(...){return false;}
 }
+inline std::vector<std::string> ListVegetationPresets(const std::filesystem::path& dir) {
+    std::vector<std::string> names;
+    try {
+        if(dir.empty()||!std::filesystem::is_directory(dir))return names;
+        for(const auto& entry:std::filesystem::directory_iterator(dir)){
+            if(entry.is_regular_file()&&entry.path().extension()==".cfg"){
+                const auto name=entry.path().stem().string();
+                if(ValidVegetationPresetName(name))names.push_back(name);
+            }
+        }
+        std::sort(names.begin(),names.end());
+        if(names.size()>128)names.resize(128);
+    }catch(...){names.clear();}
+    return names;
+}
+inline bool SaveNamedVegetation(const std::filesystem::path& dir,const std::string& name,VegetationSettings& live,bool overwrite,std::string& error){
+    const auto path=VegetationPresetPath(dir,name);
+    if(path.empty()){error="Use 1-48 letters, numbers, spaces, hyphens or underscores";return false;}
+    try {
+        if(!overwrite&&std::filesystem::exists(path)){error="Preset exists; use Update named preset to overwrite";return false;}
+        auto candidate=live;candidate.presetName=name;
+        if(!SaveVegetation(path,candidate,error))return false;
+        live=std::move(candidate);return true;
+    }catch(const std::exception& e){error=e.what();return false;}
+}
+inline bool LoadNamedVegetation(const std::filesystem::path& dir,const std::string& name,VegetationSettings& live,std::string& error){
+    auto candidate=live;
+    if(!LoadVegetation(VegetationPresetPath(dir,name),candidate)){error="Preset unavailable or invalid";return false;}
+    candidate.presetName=name;live=std::move(candidate);error.clear();return true;
+}
+inline bool GrassCacheReusable(double age,float movement2,float directionDot) {
+    return age>=0&&age<0.22&&movement2<1.0f&&directionDot>0.9986f;
+}
+
 }

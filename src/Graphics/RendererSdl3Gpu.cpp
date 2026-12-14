@@ -1115,11 +1115,26 @@ bool RendererSdl3Gpu::DrawPass(const DrawSceneDesc& desc, SDL_GPUCommandBuffer* 
 			const glm::vec4 skyAndBump {Locator::skySystem::value().GetCurrentSkyType(), shadow?0.0f:desc.bumpMapStrength*(1.0f-0.40f*softness)*materialConfig.pwTerrainBumpAmount,
 			                            shadow?0.0f:desc.smallBumpMapStrength*(1.0f-0.75f*softness)*materialConfig.pwTerrainDetailAmount, shadow?0.0f:materialConfig.pwTerrainLight};
 			SDL_PushGPUVertexUniformData(commandBuffer, 0, cameraData.data(), sizeof(cameraData));
-			std::array<glm::vec4,68> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0},
+			std::array<glm::vec4,75> terrainSettings{{skyAndBump,{camera.GetOrigin(),!shadow&&materialConfig.pwPBR?materialConfig.pwPBRStrength:0.0f},{materialConfig.pwPBRSpecular,materialConfig.pwTerrainNormalSmooth,0,0},
 			    {std::clamp(materialConfig.pwTerrainTextureScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainBumpScale,0.25f,16.0f),std::clamp(materialConfig.pwTerrainDetailScale,1.0f,64.0f),0.0f}}};
 			for(unsigned slot=0;slot<256;++slot)
 				terrainSettings[4+slot/4][slot%4]=original?pw::kTerrainOriginal:island.PWLayerTiling(slot);
-			SDL_PushGPUFragmentUniformData(commandBuffer,0,terrainSettings.data(),sizeof(terrainSettings));
+			// Distant grass is a terrain material effect, not additional geometry.
+            // Pack 256 allowed layer bits into 16 exact integer-valued floats.
+            const auto* vegetation=(!shadow&&!original&&desc.drawVegetation)?Locator::terrainSystem::value().PWVegetation():nullptr;
+            if(vegetation&&vegetation->enabled&&vegetation->density>0&&pw::ValidVegetation(*vegetation)){
+                const auto& v=*vegetation;
+                const auto& cfg=Locator::config::value();
+                const float actual=cfg.pwVegetationFarthest>0?std::min(v.range,cfg.pwVegetationFarthest):v.range;
+                const bool exhausted=cfg.pwVegetationBudget>0&&cfg.pwVegetationInstances>=cfg.pwVegetationBudget;
+                const float transition=exhausted?actual:v.range;
+                terrainSettings[68]={v.surfaceDetail,std::max(5.0f,transition*0.30f),std::max(12.0f,transition*0.85f),v.minCoverage};
+                terrainSettings[69]={std::cos(v.maxSlope*0.0174532925f),std::cos(v.minSlope*0.0174532925f),v.minAltitude,v.maxAltitude};
+                terrainSettings[70]={v.clumpStrength,v.clumpSize,std::min(1.0f,v.density/8.0f),0};
+                for(unsigned i=0;i<16;++i){unsigned mask=0;for(unsigned bit=0;bit<16;++bit)if(v.layers[i*16+bit])mask|=1u<<bit;
+                    terrainSettings[71+i/4][i%4]=float(mask);}
+            }
+            SDL_PushGPUFragmentUniformData(commandBuffer,0,terrainSettings.data(),sizeof(terrainSettings));
 			const SDL_GPUTextureSamplerBinding terrainHeightBinding{toSdl(terrainHeight.handle),toSdl(terrainHeight.samplerHandle)};
 			SDL_BindGPUVertexSamplers(renderPass,0,&terrainHeightBinding,1);
 			struct BlockData
@@ -1406,10 +1421,12 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
     auto& liveConfig=Locator::config::value();
     liveConfig.pwVegetationInstances=0;
     liveConfig.pwVegetationBudget=0;
+    liveConfig.pwVegetationFarthest=0;liveConfig.pwVegetationCacheHit=false;liveConfig.pwVegetationScatterMs=0;
     auto& island=Locator::terrainSystem::value();
     auto* rules=desc.drawIsland&&desc.drawVegetation&&!Locator::config::value().pwOriginalComparison?island.PWVegetation():nullptr;
     const bool grass=rules&&rules->enabled&&pw::ValidVegetation(*rules)&&
         std::any_of(rules->layers.begin(),rules->layers.end(),[](bool v){return v;});
+    if(!grass)_pwCacheValid=false;
 	if (!grass&&context.instancedDrawDescs.empty() && context.treeInstancedDrawDescs.empty() && !context.footpaths && !context.streams)
 	{
 		return true;
@@ -1446,11 +1463,30 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
 	}
 	// Render-only instances: no ECS, collisions, object footprints or save-game changes.
     std::vector<glm::vec4> grassSway,grassTint;
-    struct PendingGrass {glm::mat4 matrix;glm::vec4 sway,tint;};
-    std::array<std::vector<PendingGrass>,3> batches;
+    const auto scatterStart=std::chrono::steady_clock::now();
+    const double scatterTime=std::chrono::duration<double>(scatterStart.time_since_epoch()).count();
+    auto& batches=_pwCachedGrass;
+    const auto eyeForCache=grass?desc.camera->GetOrigin(Camera::Interpolation::Current):glm::vec3(0);
+    const auto viewForCache=grass?desc.camera->GetViewMatrix(Camera::Interpolation::Current):glm::mat4(1);
+    const glm::vec3 direction(viewForCache[0][2],viewForCache[1][2],viewForCache[2][2]);
+    const auto projection=grass?desc.camera->GetProjectionMatrix():glm::mat4(1);
+    const auto moved=eyeForCache-_pwCacheEye;
+    const bool reuse=grass&&pw::IsLocalVegetation(rules->mesh)&&_pwCacheValid&&_pwCacheRules==*rules&&
+        _pwCacheRevision==island.PWVegetationRevision()&&_pwCacheReload==liveConfig.pwVegetationReload&&
+        _pwCacheTiling==liveConfig.pwTerrainTextureScale&&projection==_pwCacheProjection&&
+        pw::GrassCacheReusable(scatterTime-_pwCacheTime,glm::dot(moved,moved),glm::dot(direction,_pwCacheDirection));
     unsigned accepted=0;
+    float farthest=0;
     _pwGrassOffset=static_cast<uint32_t>(matrices.size());
-    if(grass) {
+    if(reuse){
+        _pwGrassIsLocal=true;
+        _pwGrassBatches[0].slot=rules->mesh;_pwGrassBatches[1].slot=rules->mixMesh2;_pwGrassBatches[2].slot=rules->mixMesh3;
+        liveConfig.pwVegetationBudget=_pwCacheBudget;farthest=_pwCacheFarthest;
+    }else{
+        for(auto& batch:batches)batch.clear();
+        _pwCacheValid=false;
+    }
+    if(grass&&!reuse) {
         const auto& s=*rules;
         _pwGrassIsLocal=pw::IsLocalVegetation(s.mesh);
         std::array<openblack::AxisAlignedBoundingBox,3> variantBounds{};
@@ -1673,19 +1709,29 @@ bool RendererSdl3Gpu::UploadSceneMatrices(SDL_GPUCommandBuffer* commandBuffer, c
                             }
                             batches[variant].push_back({m,sway,glm::vec4(tint,tintEnabled?s.groundTint:0.0f)});
                             ++accepted;
+                            farthest=std::max(farthest,std::sqrt(d2));
                         }
                 }
             }
         }
     }
+    if(grass&&!reuse&&_pwGrassIsLocal){
+        _pwCacheRules=*rules;_pwCacheRevision=island.PWVegetationRevision();_pwCacheReload=liveConfig.pwVegetationReload;
+        _pwCacheTiling=liveConfig.pwTerrainTextureScale;_pwCacheEye=eyeForCache;_pwCacheDirection=direction;
+        _pwCacheProjection=projection;_pwCacheTime=scatterTime;_pwCacheBudget=liveConfig.pwVegetationBudget;
+        _pwCacheFarthest=farthest;_pwCacheValid=true;
+    }
     // Each variant draws its own contiguous span, but all use one scatter and shared cap.
+    const float windTime=static_cast<float>(std::fmod(scatterTime,1000.0))*1.5f;
     for(unsigned k=0;k<3;++k){
         _pwGrassBatches[k].first=static_cast<uint32_t>(grassSway.size());
         _pwGrassBatches[k].count=static_cast<uint32_t>(batches[k].size());
-        for(const auto& instance:batches[k]){matrices.push_back(instance.matrix);grassSway.push_back(instance.sway);grassTint.push_back(instance.tint);}
+        for(const auto& instance:batches[k]){matrices.push_back(instance.matrix);auto sway=instance.sway;sway.z=windTime;grassSway.push_back(sway);grassTint.push_back(instance.tint);}
     }
     _pwGrassCount=static_cast<uint32_t>(grassSway.size());
     liveConfig.pwVegetationInstances=_pwGrassCount;
+    liveConfig.pwVegetationFarthest=farthest;liveConfig.pwVegetationCacheHit=reuse;
+    liveConfig.pwVegetationScatterMs=std::chrono::duration<float,std::milli>(std::chrono::steady_clock::now()-scatterStart).count();
     const auto matrixBytes = matrices.size() * sizeof(glm::mat4);
     const auto swayBytes = (context.treeInstanceData.size()+grassSway.size()+grassTint.size()) * sizeof(glm::vec4);
 	if (matrixBytes > std::numeric_limits<uint32_t>::max() || swayBytes > std::numeric_limits<uint32_t>::max() - matrixBytes)

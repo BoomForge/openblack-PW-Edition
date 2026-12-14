@@ -16,6 +16,7 @@
 #include <entt/fwd.hpp>
 
 #include "Graphics/RendererInterface.h"
+#include "Resources/PWVegetation.h"
 
 #if !defined(LOCATOR_IMPLEMENTATIONS)
 #error "Locator interface implementations should only be included in Locator.cpp, use interface instead."
@@ -129,6 +130,16 @@ private:
     struct GrassBatch {int slot=-1;uint32_t first=0,count=0;};
     std::array<GrassBatch,3> _pwGrassBatches{};
     bool _pwGrassIsLocal {false};
+    struct PendingGrass {glm::mat4 matrix;glm::vec4 sway,tint;};
+    std::array<std::vector<PendingGrass>,3> _pwCachedGrass;
+    pw::VegetationSettings _pwCacheRules;
+    uint64_t _pwCacheRevision=0;
+    uint32_t _pwCacheReload=0,_pwCacheBudget=0;
+    float _pwCacheTiling=0,_pwCacheFarthest=0;
+    double _pwCacheTime=0;
+    glm::vec3 _pwCacheEye{},_pwCacheDirection{};
+    glm::mat4 _pwCacheProjection{1};
+    bool _pwCacheValid=false;
     bool LoadLocalVegetation(int slot,uint32_t reload,std::string& error);
 	uint32_t _identityMatrixOffset {};
 	std::map<entt::id_type, uint32_t> _entityBoneOffsets;

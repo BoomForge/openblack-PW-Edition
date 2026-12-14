@@ -60,6 +60,9 @@ public:
     virtual pw::VegetationSettings* PWVegetation() { return nullptr; }
     [[nodiscard]] virtual const std::vector<pw::Image>* PWVegetationAlbedo() const {return nullptr;}
     virtual bool PWSaveVegetation(std::string& error) {error="No editable landscape";return false;}
+    virtual bool PWReloadVegetation(std::string& error) {error="No editable landscape";return false;}
+    [[nodiscard]] virtual std::filesystem::path PWVegetationPresetDirectory() const {return {};}
+    [[nodiscard]] virtual uint64_t PWVegetationRevision() const {return 0;}
 	[[nodiscard]] virtual const std::string& PWLandscapeName() const
 	{
 		static const std::string empty;

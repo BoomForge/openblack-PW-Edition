@@ -465,6 +465,35 @@ bool Gui::ShowMenu() noexcept
             else {
                 auto& island=Locator::terrainSystem::value();
                 ImGui::Checkbox("Enable ground cover",&rule->enabled);
+                static std::string presetName;
+                static std::filesystem::path presetIsland;
+                static std::vector<std::string> presetList;
+                const auto presetDir=island.PWVegetationPresetDirectory();
+                if(presetIsland!=presetDir){presetIsland=presetDir;presetList=pw::ListVegetationPresets(presetDir);presetName.clear();}
+                ImGui::TextWrapped("Custom: %s",rule->presetName.empty()?"Unsaved":rule->presetName.c_str());
+                if(ImGui::BeginMenu("Custom presets")){
+                    ImGui::InputText("Preset name",&presetName);
+                    if(ImGui::Button("Save as new custom")){
+                        if(pw::SaveNamedVegetation(presetDir,presetName,*rule,false,status)){
+                            presetList=pw::ListVegetationPresets(presetDir);status="Custom preset saved";
+                        }
+                    }
+                    if(ImGui::Button("Update named preset")){
+                        if(pw::SaveNamedVegetation(presetDir,presetName,*rule,true,status)){
+                            presetList=pw::ListVegetationPresets(presetDir);status="Custom preset updated";
+                        }
+                    }
+                    if(ImGui::Button("Refresh saved list"))presetList=pw::ListVegetationPresets(presetDir);
+                    for(const auto& name:presetList){
+                        if(ImGui::MenuItem(name.c_str())){
+                            if(pw::LoadNamedVegetation(presetDir,name,*rule,status)){presetName=name;status="Loaded custom: "+name;}
+                        }
+                    }
+                    ImGui::EndMenu();
+                }
+                if(ImGui::Button("Restore saved island vegetation")){
+                    if(island.PWReloadVegetation(status))status="Restored saved island vegetation";
+                }
                 ImGui::Combo("Primary mesh",&rule->mesh,pw::kVegetationNames.data(),int(pw::kVegetationNames.size()));
                 if(pw::IsLocalVegetation(rule->mesh)&&ImGui::BeginMenu("Mix three varieties")){
                     int a=rule->mixMesh2-8,b=rule->mixMesh3-8;
@@ -491,7 +520,7 @@ bool Gui::ShowMenu() noexcept
                     ImGui::EndMenu();
                 }
                 int cap=static_cast<int>(rule->instanceLimit);
-                if(ImGui::SliderInt("Shared instance limit",&cap,4096,131072,"%d",ImGuiSliderFlags_Logarithmic))rule->instanceLimit=static_cast<unsigned>(cap);
+                if(ImGui::SliderInt("Maximum 3D instances (cap)",&cap,4096,131072,"%d",ImGuiSliderFlags_Logarithmic))rule->instanceLimit=static_cast<unsigned>(cap);
                 ImGui::SliderFloat("Tufts per square world unit",&rule->density,0,32,"%.2f");
                 if(ImGui::Button("Dense meadow preset")){rule->density=16;rule->width=1.35f;rule->range=100;rule->minSlope=0;rule->clumpStrength=0.65f;rule->clumpSize=7;rule->groundTint=0.85f;}
                 ImGui::SliderFloat("Clump strength",&rule->clumpStrength,0,1,"%.2f");
@@ -504,6 +533,8 @@ bool Gui::ShowMenu() noexcept
                     ImGui::TextWrapped("Local OBJ + PNG: texture-overrides/vegetation/%s",pw::LocalVegetationFile(rule->mesh));
                 }
                 ImGui::Text("Rendered instances: %u / %u",vegetationConfig.pwVegetationInstances,vegetationConfig.pwVegetationBudget);
+                ImGui::Text("Furthest 3D tuft: %.1f world units",vegetationConfig.pwVegetationFarthest);
+                ImGui::Text("Scatter CPU: %.2f ms (%s)",vegetationConfig.pwVegetationScatterMs,vegetationConfig.pwVegetationCacheHit?"cached":"rebuild");
                 if(!vegetationConfig.pwVegetationStatus.empty())ImGui::TextWrapped("%s",vegetationConfig.pwVegetationStatus.c_str());
                 ImGui::SliderFloat("Minimum texture coverage",&rule->minCoverage,0.1f,1,"%.2f");
                 ImGui::SliderFloat("Minimum slope",&rule->minSlope,0,60,"%.0f deg");
@@ -517,7 +548,12 @@ bool Gui::ShowMenu() noexcept
                 rule->minHeight=std::min(rule->minHeight,rule->maxHeight);
                 ImGui::SliderFloat("Terrain alignment",&rule->alignment,0,1);
                 ImGui::SliderFloat("Wind",&rule->wind,0,0.5f);
-                ImGui::SliderFloat("Render distance",&rule->range,30,240);
+                ImGui::SliderFloat("3D grass distance",&rule->range,30,240);
+                ImGui::SliderFloat("Distant terrain grass detail",&rule->surfaceDetail,0,1,"%.2f");
+                if(ImGui::Button("Balanced grass LOD")){
+                    rule->range=65;rule->instanceLimit=16384;rule->surfaceDetail=0.85f;
+                }
+                ImGui::TextWrapped("The instance cap is a ceiling, not draw distance. Terrain detail extends beyond 3D grass without more meshes.");
                 ImGui::TextWrapped("Only tick grass-compatible layer IDs from Assets > Asset Textures > Active terrain layers. No layers are selected automatically.");
                 if(ImGui::BeginMenu("Allowed terrain texture layers")) {
                     if(ImGui::Button("Clear all"))rule->layers.fill(false);
@@ -528,7 +564,7 @@ bool Gui::ShowMenu() noexcept
                     ImGui::EndMenu();
                 }
                 if(ImGui::Button("Save island vegetation")) {
-                    if(island.PWSaveVegetation(status))status="Saved for this island";
+                    if(island.PWSaveVegetation(status))status="Saved for this island (startup and restore)";
                 }
                 if(ImGui::Button("Reset vegetation")){*rule={};status="Reset (unsaved)";}
                 if(!status.empty())ImGui::TextWrapped("%s",status.c_str());

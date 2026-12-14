@@ -47,6 +47,10 @@ struct Terrain
     float4 surface;
     float4 tiling; // global repeats, bump repeats, detail repeats, spare
     float4 layerTiling[64]; // 256 byte-indexed material slots, packed as float4
+    float4 grassSurface; // strength, transition start/end, min coverage
+    float4 grassLimits; // min/max normal Y, min/max altitude
+    float4 grassPattern; // clump strength/size, density amount
+    float4 grassLayers[4]; // 16 exactly represented 16-bit masks
 }
 
 [[vk::binding(0, 0)]] Sampler2D terrainHeight;
@@ -147,6 +151,14 @@ float3 sampleTerrainLayer(VOut input,uint id)
     float repeats=mode>0.0?mode:terrain.tiling.x;
     return materials.Sample(float3(input.materialUv*repeats,id)).rgb;
 }
+float grassLayerAllowed(uint id)
+{
+    uint index=id>>4;
+    uint bits=uint(terrain.grassLayers[index>>2][index&3]);
+    return float((bits>>(id&15))&1);
+}
+// Filtered world-space tonal detail. Uses existing terrain detail texture;
+// no new draw calls, geometry, texture binding or texture residency.
 [shader("fragment")]
 float4 fragmentMain(VOut input) : SV_Target
 {
@@ -164,6 +176,27 @@ float4 fragmentMain(VOut input) : SV_Target
     float3 geometric=face*rsqrt(max(dot(face,face),0.000001));
     if(geometric.y<0.0) geometric=-geometric;
     float3 smooth=normalize(input.smoothNormal);
+    // Evaluate derivatives before divergent material branches.
+    float2 turfCoord=input.worldPosition.xz;
+    float pixelSpan=max(length(ddx(turfCoord)),length(ddy(turfCoord)));
+    if(terrain.grassSurface.x>0.001&&input.waterAlpha>0.999&&geometric.y>=terrain.grassLimits.x&&geometric.y<=terrain.grassLimits.y&&input.worldPosition.y>=terrain.grassLimits.z&&input.worldPosition.y<=terrain.grassLimits.w){
+        float coverage=0;
+        for(int i=0;i<3;++i)coverage+=lerp(grassLayerAllowed(input.firstMaterialID[i]),grassLayerAllowed(input.secondMaterialID[i]),input.materialBlend[i])*input.weight[i];
+        float mask=smoothstep(max(0.0,terrain.grassSurface.w-0.05),max(terrain.grassSurface.w+0.001,min(1.0,terrain.grassSurface.w+0.12)),coverage);
+        float distanceToEye=length(input.worldPosition-terrain.eyeAndPBR.xyz);
+        float lod=lerp(0.20,1.0,smoothstep(terrain.grassSurface.y,terrain.grassSurface.z,distanceToEye));
+        if(mask>0.001){
+            float2 uv=turfCoord*float2(0.7,1.3);
+            float fine=smallBumpTexture.SampleLevel(uv,0).r;
+            fine=lerp(fine,0.5,smoothstep(0.08,0.45,pixelSpan));
+            float broad=smallBumpTexture.SampleLevel(turfCoord/max(terrain.grassPattern.y,1.0)*0.15,0).r;
+            float patch=lerp(1.0,0.68+0.42*broad,terrain.grassPattern.x);
+            float amount=terrain.grassSurface.x*terrain.grassPattern.z*mask*lod;
+            float shade=(0.88+0.24*fine)*patch;
+            float3 turf=saturate(color*shade*1.07);
+            color=lerp(color,turf,amount);
+        }
+    }
     float3 surfaceNormal=normalize(lerp(geometric,smooth,saturate(terrain.surface.y)));
     if(terrain.skyAndBump.w>0.001)
     {
